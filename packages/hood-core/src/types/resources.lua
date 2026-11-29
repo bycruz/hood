@@ -29,7 +29,7 @@
 ---@field getMappedRange fun(self: hood.Buffer, offset: number?, size: number?): ffi.cdata*
 ---@field unmap fun(self: hood.Buffer)
 ---@field mappedPointer fun(self: hood.Buffer, offset: number?): ffi.cdata*
----@field assertWriteFits fun(self: hood.Buffer, size: number, offset: number?, data: ffi.cdata*?)
+---@field assertWriteFits fun(self: hood.Buffer, size: number, offset: number?, data: ffi.cdata*?, dataSize: number?)
 
 ---@alias hood.TextureUsage
 --- | "COPY_SRC"

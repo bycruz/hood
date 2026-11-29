@@ -133,9 +133,10 @@ end
 ---@param size number bytes to write
 ---@param offset number? byte offset into the buffer, defaults to 0
 ---@param data ffi.cdata*? source data, checked when its size is knowable
+---@param dataSize number? the source's byte size, when the caller knows it
 ---@param self hood-vk.Buffer
-function VKBuffer:assertWriteFits(size, offset, data)
-	layout.assertWriteFits(self, size, offset, data)
+function VKBuffer:assertWriteFits(size, offset, data, dataSize)
+	layout.assertWriteFits(self, size, offset, data, dataSize)
 end
 
 function VKBuffer:mapAsync()

@@ -111,7 +111,7 @@ function VKQueue:_takeFence()
 		return fence
 	end
 
-	return self.device.handle:createFence({})
+	return self.device.handle:createFence(nil)
 end
 
 --- Destroy what a finished submission had been keeping alive, oldest first.
@@ -316,14 +316,15 @@ end
 ---@param size number
 ---@param data ffi.cdata*
 ---@param offset number?
+---@param dataSize number? the source's byte size, when the caller knows it
 ---@param self hood-vk.Queue
-function VKQueue:writeBuffer(buffer, size, data, offset)
+function VKQueue:writeBuffer(buffer, size, data, offset, dataSize)
 	offset = offset or 0
 	if size == 0 then
 		return
 	end
 
-	buffer:assertWriteFits(size, offset, data)
+	buffer:assertWriteFits(size, offset, data, dataSize)
 
 	-- A mapped buffer is written by the CPU, so nothing is recorded or submitted.
 	if buffer.isMapped then
@@ -331,7 +332,7 @@ function VKQueue:writeBuffer(buffer, size, data, offset)
 		return
 	end
 
-	self:_pendingEncoderForWrites():writeBuffer(buffer, size, data, offset)
+	self:_pendingEncoderForWrites():writeBuffer(buffer, size, data, offset, dataSize)
 end
 
 --- Helper method to write data to a texture: staged and recorded, and executed by the next
@@ -476,8 +477,21 @@ function VKQueue:present(swapchain)
 	local sem = swapchain.renderFinishedSemaphores[swapchain.currentFrame]
 
 	local result = swapchain.device.handle:queuePresentKHR(self.handle, swapchain.handle, swapchain.currentVkImageIdx, sem)
-	if (result == vk.Result.ERROR_OUT_OF_DATE_KHR or result == vk.Result.SUBOPTIMAL_KHR) and swapchain:leftBehind() then
+
+	-- A present the compositor does not take does not wait on the semaphore it was handed: it
+	-- is still signalled, and a submit after it that signalled the same one would be refused by
+	-- the driver (VK_ERROR_UNKNOWN from vkQueueSubmit). The swapchain is left behind whatever
+	-- the window says its size is, so the next frame makes one with semaphores of its own.
+	if result == vk.Result.ERROR_OUT_OF_DATE_KHR or result == vk.Result.ERROR_SURFACE_LOST_KHR then
 		swapchain.stale = true
+	elseif result == vk.Result.SUBOPTIMAL_KHR then
+		-- A suboptimal present did go through, so its semaphore is free again: only a surface that
+		-- has changed shape is worth another swapchain.
+		if swapchain:leftBehind() then
+			swapchain.stale = true
+		end
+	elseif result ~= vk.Result.SUCCESS then
+		error("Failed to present to the swapchain, error code: " .. tostring(result))
 	end
 
 	swapchain.currentFrame = (swapchain.currentFrame % swapchain.imageCount) + 1

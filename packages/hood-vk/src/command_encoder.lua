@@ -211,6 +211,70 @@ function VKCommandEncoder:setPipeline(pipeline)
 	self.device.handle:cmdBindPipeline(self.buffer.handle, vk.PipelineBindPoint.GRAPHICS, pipeline.handle)
 end
 
+--- Whether the attachments are the ones the encoder drew with last frame.
+---
+--- A pass is identified by its attachments' formats and whether each is sampled, which is what
+--- the cache in pass.define is keyed by. The comparison is a function of its own rather than a
+--- branch inside the attachment loops: a long function with a branch per attachment and a break
+--- in it is what the recorder gives up on ("register coalescing too complex", "leaving loop in
+--- root trace"), and a whole loop that closes before returning stays a trace of its own.
+---@param encoder hood-vk.CommandEncoder
+---@param colorCount number
+---@param specs hood-vk.AttachmentSpec[]
+---@param formats number[]
+---@param sampledFlags boolean[]
+---@param hasDepth boolean
+---@param depthFormat number?
+---@param depthSampled boolean?
+---@return boolean
+local function _samePass(encoder, colorCount, specs, formats, sampledFlags, hasDepth, depthFormat, depthSampled)
+	if encoder._renderPass == nil or encoder._passColorCount ~= colorCount then
+		return false
+	end
+	if hasDepth ~= encoder._passHasDepth then
+		return false
+	end
+	if hasDepth and (encoder._passDepthFormat ~= depthFormat
+		or encoder._passDepthSampled ~= depthSampled) then
+		return false
+	end
+
+	local same = true
+	for i = 1, colorCount do
+		local spec = specs[i]
+		if formats[i] ~= spec.format or sampledFlags[i] ~= spec.sampled then
+			same = false
+		end
+	end
+	return same
+end
+
+--- Write a pass's clear values, colour then depth.
+---@param clearValues vk.ffi.ClearValue[]
+---@param colorAttachments hood.RenderPassColorAttachment[]
+---@param colorCount number
+---@param depthAttachment hood.RenderPassDepthStencilAttachment?
+---@param totalAttachments number
+local function _writeClearValues(clearValues, colorAttachments, colorCount, depthAttachment, totalAttachments)
+	for i = 1, colorCount do
+		local att = colorAttachments[i]
+		if att.op.type == "clear" then
+			local c = att.op.color
+			local v = clearValues[i - 1].color.float32
+			v[0] = c.r
+			v[1] = c.g
+			v[2] = c.b
+			v[3] = c.a
+		end
+	end
+
+	if depthAttachment and depthAttachment.op.type == "clear" then
+		local ds = clearValues[totalAttachments - 1].depthStencil
+		ds.depth = depthAttachment.op.depth
+		ds.stencil = 0
+	end
+end
+
 ---@param descriptor hood.RenderPassDescriptor|hood-vk.ReusablePass
 ---@param self hood-vk.CommandEncoder
 function VKCommandEncoder:_beginRenderPass(descriptor)
@@ -240,7 +304,6 @@ function VKCommandEncoder:_beginRenderPass(descriptor)
 	-- A pass is identified by its attachments' formats and whether each is sampled, which is
 	-- what the cache in pass.define is keyed by: when they are the ones this encoder drew with
 	-- last frame, the pass is the one it already has and nothing has to be described again.
-	local samePass = self._renderPass ~= nil and self._passColorCount == colorCount
 	local width, height = nil, nil
 
 	for i = 1, colorCount do
@@ -267,10 +330,6 @@ function VKCommandEncoder:_beginRenderPass(descriptor)
 		spec.finalLayout = finalLayout
 		spec.sampled = sampled
 
-		if samePass and (formats[i] ~= spec.format or sampledFlags[i] ~= sampled) then
-			samePass = false
-		end
-
 		-- A swapchain image is identified by its index, not its handle: the swapchain turns
 		-- them over.
 		handles[i] = isSwapchain and (texture.swapchainImageIdx or 0) or texture.handle
@@ -283,8 +342,11 @@ function VKCommandEncoder:_beginRenderPass(descriptor)
 	end
 
 	-- The specs of attachments this frame does not have would otherwise be described again.
-	for i = colorCount + 1, self._colorSpecCount do
-		specs[i] = nil
+	local specCount = self._colorSpecCount
+	if colorCount < specCount then
+		for i = colorCount + 1, specCount do
+			specs[i] = nil
+		end
 	end
 	self._colorSpecCount = colorCount
 
@@ -311,11 +373,6 @@ function VKCommandEncoder:_beginRenderPass(descriptor)
 		depthSampled = finalLayout == vk.ImageLayout.SHADER_READ_ONLY_OPTIMAL
 		spec.sampled = depthSampled
 
-		if samePass and (not self._passHasDepth or self._passDepthFormat ~= depthFormat
-			or self._passDepthSampled ~= depthSampled) then
-			samePass = false
-		end
-
 		-- This one's writes are made visible after the pass; see endRendering.
 		if depthSampled then
 			self.sampleableDepth = texture
@@ -326,16 +383,20 @@ function VKCommandEncoder:_beginRenderPass(descriptor)
 		attachmentTextures[attachmentCount] = texture
 		attachmentLayouts[attachmentCount] = finalLayout
 		width, height = width or texture.width, height or texture.height
-	elseif samePass and self._passHasDepth then
-		samePass = false
 	end
+
+	local samePass = _samePass(self, colorCount, specs, formats, sampledFlags,
+		depthAttachment ~= nil, depthFormat, depthSampled)
 
 	assert(width ~= nil)
 	assert(height ~= nil)
 
 	-- A pass with fewer attachments must not keep the ones the last frame had.
-	for i = totalAttachments + 1, self._handleCount do
-		handles[i] = nil
+	local handleCount = self._handleCount
+	if totalAttachments < handleCount then
+		for i = totalAttachments + 1, handleCount do
+			handles[i] = nil
+		end
 	end
 	self._handleCount = totalAttachments
 
@@ -383,23 +444,7 @@ function VKCommandEncoder:_beginRenderPass(descriptor)
 		clearValues = self._clearValues --[[@as vk.ffi.ClearValue[] ]]
 	end
 
-	for i = 1, colorCount do
-		local att = colorAttachments[i]
-		if att.op.type == "clear" then
-			local c = att.op.color
-			local v = clearValues[i - 1].color.float32
-			v[0] = c.r
-			v[1] = c.g
-			v[2] = c.b
-			v[3] = c.a
-		end
-	end
-
-	if depthAttachment and depthAttachment.op.type == "clear" then
-		local ds = clearValues[totalAttachments - 1].depthStencil
-		ds.depth = depthAttachment.op.depth
-		ds.stencil = 0
-	end
+	_writeClearValues(clearValues, colorAttachments, colorCount, depthAttachment, totalAttachments)
 
 	local beginInfo = _reusableBeginInfo
 	beginInfo.renderPass = renderPass
@@ -412,17 +457,40 @@ function VKCommandEncoder:_beginRenderPass(descriptor)
 	beginInfo.pClearValues = clearValues
 
 	-- The pass is recorded now, so every attachment is where the pass leaves it.
-	for i = attachmentCount + 1, self._attachmentCount do
-		attachmentTextures[i] = nil
-		attachmentLayouts[i] = nil
+	local previousAttachmentCount = self._attachmentCount
+	if attachmentCount < previousAttachmentCount then
+		for i = attachmentCount + 1, previousAttachmentCount do
+			attachmentTextures[i] = nil
+			attachmentLayouts[i] = nil
+		end
 	end
 	self._attachmentCount = attachmentCount
 
-	for i = 1, attachmentCount do
-		attachmentTextures[i].layout = attachmentLayouts[i]
+	if attachmentCount > 0 then
+		for i = 1, attachmentCount do
+			attachmentTextures[i].layout = attachmentLayouts[i]
+		end
 	end
 
 	self:_beginRenderPassRaw(beginInfo)
+end
+
+--- Whether the cached framebuffer's images are these ones, in order.
+---
+--- A loop of its own, with no break, so it closes as a trace: the compare used to sit inside
+--- _framebufferFor and abort the recorder on the way out of it.
+---@param cached vk.ffi.Image[]
+---@param handles vk.ffi.Image[]
+---@param count number
+---@return boolean
+local function _sameHandles(cached, handles, count)
+	local same = true
+	for i = 1, count do
+		if cached[i] ~= handles[i] then
+			same = false
+		end
+	end
+	return same
 end
 
 --- The framebuffer for a pass and images this encoder drew with last frame, or the one the
@@ -448,13 +516,7 @@ function VKCommandEncoder:_framebufferFor(renderPass, imageViews, handles, count
 		and self._framebufferHandleCount == count
 
 	if same then
-		local cached = self._framebufferHandles
-		for i = 1, count do
-			if cached[i] ~= handles[i] then
-				same = false
-				break
-			end
-		end
+		same = _sameHandles(self._framebufferHandles, handles, count)
 	end
 
 	if same then
@@ -472,8 +534,11 @@ function VKCommandEncoder:_framebufferFor(renderPass, imageViews, handles, count
 	for i = 1, count do
 		cached[i] = handles[i]
 	end
-	for i = count + 1, self._framebufferHandleCount do
-		cached[i] = nil
+	local cachedCount = self._framebufferHandleCount
+	if count < cachedCount then
+		for i = count + 1, cachedCount do
+			cached[i] = nil
+		end
 	end
 	self._framebufferHandleCount = count
 
@@ -648,6 +713,17 @@ function VKCommandEncoder:_beginRenderPassRaw(beginInfo)
 	self.device.handle:cmdBeginRenderPass(self.buffer.handle, beginInfo, vk.SubpassContents.INLINE)
 end
 
+--- What a staged copy's writes must be made visible to: every stage that can read the buffer
+--- it wrote. Computed once -- six enum lookups and a bor on every staged frame is work the
+--- trace recorder cannot fit.
+local _stagedReadMask = assert(tonumber(bit.bor(
+	vk.AccessFlags.MEMORY_READ,
+	vk.AccessFlags.INDEX_READ,
+	vk.AccessFlags.VERTEX_ATTRIBUTE_READ,
+	vk.AccessFlags.UNIFORM_READ,
+	vk.AccessFlags.SHADER_READ,
+	vk.AccessFlags.INDIRECT_COMMAND_READ)))
+
 --- Make staged uploads visible to the commands that read them.
 ---
 --- A copy into a buffer a later draw reads is a transfer write followed by a read with no
@@ -664,13 +740,7 @@ function VKCommandEncoder:_flushStagedWrites()
 
 	local barrier = self.memoryBarrier[0]
 	barrier.srcAccessMask = vk.AccessFlags.TRANSFER_WRITE
-	barrier.dstAccessMask = assert(tonumber(bit.bor(
-		vk.AccessFlags.MEMORY_READ,
-		vk.AccessFlags.INDEX_READ,
-		vk.AccessFlags.VERTEX_ATTRIBUTE_READ,
-		vk.AccessFlags.UNIFORM_READ,
-		vk.AccessFlags.SHADER_READ,
-		vk.AccessFlags.INDIRECT_COMMAND_READ)))
+	barrier.dstAccessMask = _stagedReadMask
 
 	-- Only legal outside a render pass, where the stage masks may name any stage.
 	self.device.handle:cmdPipelineBarrier(self.buffer.handle, vk.PipelineStageFlagBits.TRANSFER,
@@ -726,14 +796,15 @@ end
 ---@param size number
 ---@param data ffi.cdata*
 ---@param offset number?
+---@param dataSize number? the source's byte size, when the caller knows it
 ---@param self hood-vk.CommandEncoder
-function VKCommandEncoder:writeBuffer(buffer, size, data, offset)
+function VKCommandEncoder:writeBuffer(buffer, size, data, offset, dataSize)
 	offset = offset or 0
 	if size == 0 then
 		return
 	end
 
-	buffer:assertWriteFits(size, offset, data)
+	buffer:assertWriteFits(size, offset, data, dataSize)
 
 	if buffer.isMapped then
 		ffi.copy(buffer:mappedPointer(offset), data, size)

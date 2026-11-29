@@ -154,3 +154,14 @@ test.it("Layout.assertWriteFits: a source smaller than the size is refused", fun
 	test.equal(ok, false)
 	test.truthy(tostring(err):match("reads past the end of its 8 byte source"))
 end)
+
+test.it("Layout.assertWriteFits: a size the caller passes is what a variable-length source is checked by", function()
+	local buffer = { descriptor = { size = 64, usages = { "VERTEX", "COPY_DST" } } }
+	local data = require("ffi").new("uint8_t[?]", 32)
+
+	core.Layout.assertWriteFits(buffer, 32, 0, data, 32)
+
+	local ok, err = pcall(core.Layout.assertWriteFits, buffer, 48, 0, data, 32)
+	test.equal(ok, false)
+	test.truthy(tostring(err):match("reads past the end of its 32 byte source"))
+end)

@@ -40,8 +40,8 @@ function VKSwapchain.new(device, format, info)
 	local imageAvailableSemaphores = {}
 	local renderFinishedSemaphores = {}
 	for i = 1, #images do
-		imageAvailableSemaphores[i] = device.handle:createSemaphore({})
-		renderFinishedSemaphores[i] = device.handle:createSemaphore({})
+		imageAvailableSemaphores[i] = device.handle:createSemaphore(nil)
+		renderFinishedSemaphores[i] = device.handle:createSemaphore(nil)
 	end
 
 	-- One per swapchain image, so a frame does not allocate a command buffer. They belong to
