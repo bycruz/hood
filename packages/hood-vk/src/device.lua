@@ -23,13 +23,31 @@ local VKBindGroupLayout = require("hood-vk.bind_group_layout")
 local VKDevice = {}
 VKDevice.__index = VKDevice
 
+--- The extensions a device is created with. The portability subset is not optional where it is
+--- listed: a portability implementation (MoltenVK on Apple platforms) requires the app to enable
+--- it on the device it creates, headless or not.
+---@param headless boolean
+---@param supported string[] # the device extensions the physical device lists
+---@return vk.DeviceExtensionName[]
+local function deviceExtensions(headless, supported)
+	local extensions = { "VK_KHR_maintenance1" }
+	if not headless then
+		extensions[#extensions + 1] = "VK_KHR_swapchain"
+	end
+	for _, name in ipairs(supported) do
+		if name == "VK_KHR_portability_subset" then
+			extensions[#extensions + 1] = "VK_KHR_portability_subset"
+			break
+		end
+	end
+	return extensions
+end
+VKDevice.deviceExtensions = deviceExtensions
+
 ---@param adapter hood-vk.Adapter
 ---@return hood-vk.Device
 function VKDevice.new(adapter)
-	local extensions = { "VK_KHR_maintenance1" }
-	if not adapter.headless then
-		extensions[#extensions + 1] = "VK_KHR_swapchain"
-	end
+	local extensions = deviceExtensions(adapter.headless, vk.enumerateDeviceExtensionProperties(adapter.pd))
 
 	-- Relied on rather than merely tolerated: enabling a feature is separate from supporting it,
 	-- and without multiDrawIndirect a drawCount above 1 is invalid while without

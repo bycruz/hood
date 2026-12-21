@@ -7,6 +7,27 @@ local VKSwapchain = require("hood-vk.swapchain")
 local isWindows = jit.os == "Windows"
 local isAndroid = jit.android == true
 
+--- The extent a swapchain is made at for a surface. A surface that reports the special
+--- 0xFFFFFFFF current extent leaves the choice to the swapchain -- a CAMetalLayer surface does,
+--- and so does Xlib until the window is mapped -- and the window's own drawable size in pixels is
+--- the answer. Android is the exception the other way: it reports a rotated window's old size for
+--- a resize or two, and the window's current size is the one the frame should be made at.
+---@param caps VkSurfaceCapabilitiesKHR
+---@param window { width: number, height: number }
+---@param android boolean?
+---@return { width: number, height: number }
+local function resolveExtent(caps, window, android)
+	local extent = { width = caps.currentExtent.width, height = caps.currentExtent.height }
+	if extent.width == 0xFFFFFFFF then
+		extent.width = window.width
+		extent.height = window.height
+	elseif android and window.width > 0 and window.height > 0 then
+		extent.width = math.max(caps.minImageExtent.width, math.min(caps.maxImageExtent.width, window.width))
+		extent.height = math.max(caps.minImageExtent.height, math.min(caps.maxImageExtent.height, window.height))
+	end
+	return extent
+end
+
 --- The surface format a swapchain is made in decides how a shader's output is stored, so it is the
 --- caller's to choose: `config.format` names one outright, and `config.preferredFormats` lists the
 --- ones to take in order -- a driver's list order is not a preference, and Mesa's X11 surface and
@@ -22,12 +43,21 @@ local isAndroid = jit.android == true
 ---@field instance hood-vk.Instance
 local VKSurface = {}
 VKSurface.__index = VKSurface
+VKSurface.resolveExtent = resolveExtent
 
 ---@param instance hood-vk.Instance
 ---@param window winit.Window
 function VKSurface.new(instance, window)
-	local handle ---@type vk.ffi.SurfaceKHR
-	if isAndroid then ---@cast window winit-android.Window
+	local handle ---@type VkSurfaceKHR
+	if window.metalLayer ~= nil then
+		-- iOS, and any window that hands out its CAMetalLayer: MoltenVK presents Metal drawables,
+		-- so the surface is made from the layer the window already draws through.
+		handle = instance.handle:createMetalSurfaceEXT({
+			sType = vk.StructureType.METAL_SURFACE_CREATE_INFO_EXT,
+			flags = 0,
+			pLayer = window.metalLayer,
+		})
+	elseif isAndroid then ---@cast window { nativeWindow: ffi.ptr<unknown>? }
 		local native = window.nativeWindow
 		if native == nil then
 			error("hood-vk: the Android window has no native surface yet")
@@ -64,18 +94,7 @@ function VKSurface:configure(device, config, oldSwapchain)
 
 	local format = vkConversions.pickSurfaceFormat(formats, config.format, config.preferredFormats)
 
-	local extent = caps.currentExtent
-	if extent.width == 0xFFFFFFFF then
-		extent.width = self.window.width
-		extent.height = self.window.height
-	elseif isAndroid and self.window.width > 0 and self.window.height > 0 then
-		-- Android reports a rotated window's new size here a resize late: the extent it hands back
-		-- while the window is turning is the size it had before, and a swapchain made at that is a
-		-- frame the compositor squeezes into the new shape. The window's own size is current, and
-		-- Android scales whatever extent a swapchain is made at, within the limits it reports.
-		extent.width = math.max(caps.minImageExtent.width, math.min(caps.maxImageExtent.width, self.window.width))
-		extent.height = math.max(caps.minImageExtent.height, math.min(caps.maxImageExtent.height, self.window.height))
-	end
+	local extent = resolveExtent(caps, self.window, isAndroid)
 
 	-- A minimized or dragged window has no size to make a swapchain for, and one made for a
 	-- degenerate extent is never given an image back. The caller keeps the swapchain it has and
