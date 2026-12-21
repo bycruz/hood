@@ -53,33 +53,28 @@ local function has(extensions, name)
 	return false
 end
 
-test.it("instance extensions: iOS asks for Metal surface and portability enumeration", function()
-	local extensions, portability = hoodvk.instanceSurfaceExtensions({ ios = true }, false)
+test.it("instance extensions: iOS asks for a Metal surface and nothing of the Vulkan loader's", function()
+	local extensions = hoodvk.instanceSurfaceExtensions({ ios = true }, false)
 	test.truthy(has(extensions, "VK_KHR_surface"))
 	test.truthy(has(extensions, "VK_EXT_metal_surface"))
-	test.truthy(has(extensions, "VK_KHR_portability_enumeration"))
-	test.truthy(portability)
+	test.falsy(has(extensions, "VK_KHR_portability_enumeration"))
 end)
 
-test.it("instance extensions: a headless instance asks for no surface extension or flag", function()
-	local extensions, portability = hoodvk.instanceSurfaceExtensions({ ios = true }, true)
+test.it("instance extensions: a headless instance asks for no surface extension", function()
+	local extensions = hoodvk.instanceSurfaceExtensions({ ios = true }, true)
 	test.equal(#extensions, 0)
-	test.falsy(portability)
 end)
 
 test.it("instance extensions: other platforms keep their own surface extension", function()
-	local android, androidPortability = hoodvk.instanceSurfaceExtensions({ android = true }, false)
+	local android = hoodvk.instanceSurfaceExtensions({ android = true }, false)
 	test.truthy(has(android, "VK_KHR_android_surface"))
 	test.falsy(has(android, "VK_EXT_metal_surface"))
-	test.falsy(androidPortability)
 
-	local windows, windowsPortability = hoodvk.instanceSurfaceExtensions({ windows = true }, false)
+	local windows = hoodvk.instanceSurfaceExtensions({ windows = true }, false)
 	test.truthy(has(windows, "VK_KHR_win32_surface"))
-	test.falsy(windowsPortability)
 
-	local xlib, xlibPortability = hoodvk.instanceSurfaceExtensions({}, false)
+	local xlib = hoodvk.instanceSurfaceExtensions({}, false)
 	test.truthy(has(xlib, "VK_KHR_xlib_surface"))
-	test.falsy(xlibPortability)
 end)
 
 test.it("swapchain extent: a 0xFFFFFFFF current extent uses the window's pixel size", function()

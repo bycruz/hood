@@ -12,40 +12,38 @@ local isIOS = jit.ios == true
 ---@field android boolean?
 ---@field ios boolean?
 
---- The instance extensions a windowed instance needs for the surface its window will be given,
---- and whether the portability enumeration flag goes with them. A headless instance makes no
---- surface and asks for none of it.
+--- The instance extensions a windowed instance needs for the surface its window will be given. A
+--- headless instance makes no surface and asks for none of it.
 ---
---- iOS Vulkan is MoltenVK, a portability implementation: it presents through
---- VK_EXT_metal_surface from a CAMetalLayer, and the Vulkan loader only lists the Metal port
---- when the instance opts into portability enumeration. macOS is not on this path yet, and
---- keeps its Xlib surface selection unchanged.
+--- iOS Vulkan is MoltenVK, which presents through VK_EXT_metal_surface from a CAMetalLayer. It is
+--- linked into the app and called without a Vulkan loader, so portability enumeration is not asked
+--- for: that extension is the loader's own, and MoltenVK refuses an instance that names it. macOS
+--- is not on this path yet, and keeps its Xlib surface selection unchanged.
 ---@param platform hood-vk.SurfacePlatform
 ---@param headless boolean
 ---@return vk.InstanceExtensionName[] extensions
----@return boolean portability # VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR is needed
 local function instanceSurfaceExtensions(platform, headless)
 	if headless then
-		return {}, false
+		return {}
 	end
 	if platform.ios then
 		---@type vk.InstanceExtensionName[]
-		local extensions = { "VK_KHR_surface", "VK_EXT_metal_surface", "VK_KHR_portability_enumeration" }
-		return extensions, true
+		local extensions = { "VK_KHR_surface", "VK_EXT_metal_surface" }
+		return extensions
 	end
 	if platform.android then
 		---@type vk.InstanceExtensionName[]
 		local extensions = { "VK_KHR_surface", "VK_KHR_android_surface" }
-		return extensions, false
+		return extensions
 	end
 	if platform.windows then
 		---@type vk.InstanceExtensionName[]
 		local extensions = { "VK_KHR_surface", "VK_KHR_win32_surface" }
-		return extensions, false
+		return extensions
 	end
 	---@type vk.InstanceExtensionName[]
 	local extensions = { "VK_KHR_surface", "VK_KHR_xlib_surface" }
-	return extensions, false
+	return extensions
 end
 
 ---@class hood-vk.Instance: hood.Instance
@@ -75,14 +73,13 @@ function VKInstance.new(descriptor)
 		layers[#layers + 1] = "VK_LAYER_RENDERDOC_Capture"
 	end
 
-	local extensions, portability = instanceSurfaceExtensions({
+	local extensions = instanceSurfaceExtensions({
 		windows = isWindows,
 		android = isAndroid,
 		ios = isIOS,
 	}, hasHeadless)
 
 	local handle = vk.createInstance({
-		flags = portability and vk.InstanceCreateFlagBits.ENUMERATE_PORTABILITY_BIT_KHR or 0,
 		applicationInfo = {
 			name = "Hood",
 			version = 1,
