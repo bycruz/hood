@@ -438,6 +438,37 @@ test.it("texture: writeTexture + copyTextureToBuffer round-trip", function()
 	readback:unmap()
 end)
 
+test.it("texture: a write of some of the rows leaves the others", function()
+	local W, H = 4, 4
+	local tex = device:createTexture({
+		extents = { dim = "2d", width = W, height = H },
+		format = "r8unorm",
+		usages = { "COPY_DST", "COPY_SRC", "TEXTURE_BINDING" },
+	})
+	local src = ffi.new("uint8_t[16]", 7)
+
+	device.queue:writeTexture(tex, { width = W, height = H, bytesPerRow = W, rowLength = W }, src)
+
+	-- The rows are taken from where the offset says they are, as well as put where `y` does.
+	for i = 0, 15 do src[i] = 100 + i end
+	device.queue:writeTexture(tex, { width = W, height = 2, y = 1, offset = W, bytesPerRow = W, rowLength = W }, src)
+
+	local readback = device:createBuffer({ size = W * H, usages = { "MAP_READ" } })
+	local encoder = device:createCommandEncoder()
+
+	encoder:copyTextureToBuffer({ texture = tex }, { buffer = readback }, { width = W, height = H })
+	device.queue:submit(encoder:finish())
+	device.queue:waitIdle()
+
+	local dst = ffi.cast("uint8_t*", readback:getMappedRange())
+
+	for i = 0, 15 do
+		test.equal(tonumber(dst[i]), i >= 4 and i < 12 and 100 + i or 7, "byte " .. i)
+	end
+
+	readback:unmap()
+end)
+
 test.it("texture: destroy does not error", function()
 	local tex = device:createTexture({
 		extents = { dim = "2d", width = 4, height = 4 },

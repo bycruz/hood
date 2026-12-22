@@ -924,7 +924,7 @@ function VKCommandEncoder:writeTexture(texture, descriptor, data)
 	region[0].imageSubresource.layerCount = 1
 	-- Written too: the struct is shared with the readback, which moves its origin.
 	region[0].imageOffset.x = 0
-	region[0].imageOffset.y = 0
+	region[0].imageOffset.y = descriptor.y or 0
 	region[0].imageOffset.z = 0
 	region[0].imageExtent.width = width
 	region[0].imageExtent.height = height

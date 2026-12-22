@@ -78,9 +78,9 @@ function GLTexture:writeData(desc, data)
 		end
 	elseif extents.dim == "2d" then
 		if extents.count then
-			gl.textureSubImage3D(self.id, mip, 0, 0, layer, width, height, 1, format, type, data)
+			gl.textureSubImage3D(self.id, mip, 0, desc.y or 0, layer, width, height, 1, format, type, data)
 		else
-			gl.textureSubImage2D(self.id, mip, 0, 0, width, height, format, type, data)
+			gl.textureSubImage2D(self.id, mip, 0, desc.y or 0, width, height, format, type, data)
 		end
 	elseif extents.dim == "3d" then
 		gl.textureSubImage3D(self.id, mip, 0, 0, 0, width, height, depth, format, type, data)

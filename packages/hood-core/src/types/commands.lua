@@ -20,6 +20,7 @@
 ---@field depth number? # For 3D textures
 ---@field mip number?
 ---@field layer number?
+---@field y number? # The row of the texture the first row written is, for a write of part of a 2D one
 ---@field offset number?
 ---@field bytesPerRow number?
 ---@field rowLength number? # How many texels a row is, where a texel is not four bytes
