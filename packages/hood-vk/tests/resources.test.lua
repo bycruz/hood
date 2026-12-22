@@ -543,19 +543,67 @@ test.it("queue: staging is given back when asked", function()
 	-- A swapchain's command buffers are its own, and hold what its frames uploaded: all but the one whose
 	-- frame is still being drawn.
 	local buffers = {}
-	for slot = 1, 2 do
+	for slot = 1, 3 do
 		buffers[slot] = require("hood-vk.command_buffer").new(device)
 		require("hood-vk.command_encoder").new(device, buffers[slot]):writeBuffer(target, 64, ffi.new("uint8_t[64]"))
+		buffers[slot].unsubmitted = slot == 3
 	end
-	local swapchain = { commandBuffers = buffers, _slotSerial = { 0, math.huge } } --[[@as hood-vk.Swapchain]]
+	local swapchain = { commandBuffers = buffers, _slotSerial = { 0, math.huge, 0 } } --[[@as hood-vk.Swapchain]]
 	device.queue._swapchains[swapchain] = true
 	device.queue:releaseStaging()
 	device.queue._swapchains[swapchain] = nil
 	test.equal(assert(buffers[1]).stagingBuffer, nil)
 	test.truthy(assert(buffers[2]).stagingBuffer ~= nil)
+	test.truthy(assert(buffers[3]).stagingBuffer ~= nil, "nor the one being recorded into")
 
 	device.queue:writeBuffer(target, 64, ffi.new("uint8_t[64]"))
 	device.queue:waitIdle()
+	target:destroy()
+end)
+
+-- One frame can upload more than a staging buffer holds, and what it filled first is kept beside the
+-- bigger one that followed.
+test.it("command buffer: giving staging back gives back what it outgrew", function()
+	local buffer = require("hood-vk.command_buffer").new(device)
+	local encoder = require("hood-vk.command_encoder").new(device, buffer)
+	local size = 200 * 1024
+	local target = device:createBuffer({ size = size, usages = { "VERTEX", "COPY_DST" } })
+	local src = ffi.new("uint8_t[?]", size)
+
+	encoder:writeBuffer(target, size, src)
+	local first = assert(buffer.stagingBuffer)
+	encoder:writeBuffer(target, size, src)
+	test.truthy(buffer.stagingBuffer ~= first)
+	encoder:finish()
+
+	buffer:releaseStaging()
+	test.equal(first.destroyed, true)
+	test.equal(buffer.stagingBuffer, nil)
+
+	buffer:destroy()
+	target:destroy()
+end)
+
+-- An upload with no frame after it is never submitted by one, and an app that has stopped drawing would
+-- hold its staging until it drew again.
+test.it("queue: staging of a write no frame carried is given back", function()
+	local target = device:createBuffer({ size = 64, usages = { "MAP_READ" } })
+	local src = ffi.new("uint8_t[64]")
+	src[5] = 42
+	device.queue:writeBuffer(target, 64, src)
+	local pending = assert(device.queue._pending)
+
+	-- The gpu is given a moment, and nothing else here waits for it.
+	local settled = false
+	for _ = 1, 1e6 do
+		settled = device.queue:releaseStaging()
+		if settled then break end
+	end
+	test.equal(settled, true)
+	test.equal(pending.stagingBuffer, nil)
+	test.equal(ffi.cast("uint8_t *", target:getMappedRange())[5], 42, "and the write was made")
+
+	target:unmap()
 	target:destroy()
 end)
 

@@ -74,10 +74,12 @@ end
 --- frames that do not, and an app that stands still records no frames for that to be counted in: the
 --- last pictures it uploaded would stay in memory twice for as long as nothing changes.
 ---
---- Nothing is waited for: a buffer whose submission is still running keeps its memory.
+--- Writes no frame has come to carry are submitted by themselves, since what they are staged in is held
+--- until they are. Nothing is waited for: a buffer whose submission is still running keeps its memory.
 ---@return boolean settled # Whether every submission had finished, and so nothing is left to give back
 ---@param self hood-vk.Queue
 function VKQueue:releaseStaging()
+	self:_submitPending()
 	self:_collect()
 
 	local buffers = self._buffers
@@ -90,7 +92,7 @@ function VKQueue:releaseStaging()
 	-- recorded again only when its image comes round, which needs a frame too.
 	for swapchain in pairs(self._swapchains) do
 		for slot, buffer in ipairs(swapchain.commandBuffers) do
-			if (swapchain._slotSerial[slot] or 0) <= self._completed then
+			if not buffer.unsubmitted and (swapchain._slotSerial[slot] or 0) <= self._completed then
 				buffer:releaseStaging()
 			end
 		end
@@ -336,6 +338,7 @@ function VKQueue:_submitPending()
 	entry.serial = self._serial
 	entry.fence = fence
 	entry.buffer = pending
+	pending.unsubmitted = false
 	self._inflight[#self._inflight + 1] = entry
 end
 
@@ -453,6 +456,8 @@ function VKQueue:submit(buffer)
 	entry.serial = self._serial
 	entry.fence = fence
 	entry.buffer = pending
+	if pending then pending.unsubmitted = false end
+	buffer.unsubmitted = false
 	-- A swapchain buffer belongs to its image slot and is recorded again when that slot comes
 	-- round, so only a buffer the device made comes back to the device.
 	entry.frame = buffer.recyclable and buffer or nil
