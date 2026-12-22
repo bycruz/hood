@@ -469,6 +469,24 @@ test.it("texture: a write of some of the rows leaves the others", function()
 	readback:unmap()
 end)
 
+test.it("command buffer: staging nothing is uploaded from is given back", function()
+	local buffer = require("hood-vk.command_buffer").new(device)
+	local encoder = require("hood-vk.command_encoder").new(device, buffer)
+	local target = device:createBuffer({ size = 64, usages = { "VERTEX", "COPY_DST" } })
+	local src = ffi.new("uint8_t[64]")
+
+	encoder:writeBuffer(target, 64, src)
+	encoder:finish()
+	buffer:reset()
+	test.truthy(buffer.stagingBuffer ~= nil, "it is kept for the frame after an upload")
+
+	for _ = 1, 100 do buffer:reset() end
+	test.equal(buffer.stagingBuffer, nil, "and not for as long as the buffer lives")
+
+	buffer:destroy()
+	target:destroy()
+end)
+
 test.it("texture: destroy does not error", function()
 	local tex = device:createTexture({
 		extents = { dim = "2d", width = 4, height = 4 },

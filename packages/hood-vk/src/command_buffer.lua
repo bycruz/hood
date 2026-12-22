@@ -9,8 +9,13 @@ local vk = require("vkapi") ---@cast vk vk & hood-vk.VkExtras
 ---@field stagingBuffer hood-vk.Buffer? # Upload memory kept across frames that reuse this buffer
 ---@field stagingResources hood-vk.Buffer[]? # Staging buffers this buffer outgrew
 ---@field recyclable boolean # Whether the queue may hand it back to the device once submitted
+---@field stagingIdle number # How many recordings in a row have uploaded nothing
 local VKCommandBuffer = {}
 VKCommandBuffer.__index = VKCommandBuffer
+
+-- How many recordings a staging buffer is kept through with nothing uploaded from it: a second or so
+-- of frames. One is as big as the largest upload it held, and each buffer in flight has its own.
+local STAGING_KEPT = 60
 
 --- A command buffer, allocated from the pool the device keeps. `destroy` hands it back.
 ---@param device hood-vk.Device
@@ -29,6 +34,7 @@ function VKCommandBuffer.new(device)
 		pool = pool,
 		handle = handle,
 		recyclable = true,
+		stagingIdle = 0,
 	}, VKCommandBuffer)
 end
 
@@ -43,10 +49,18 @@ function VKCommandBuffer:reset()
 	if staging then
 		-- The cursor is written rather than replaced: a frame's reset is not a table a frame.
 		local cursor = staging.staging
+		local used = cursor ~= nil and cursor.offset > 0
+
 		if cursor then
 			cursor.offset = 0
 		else
 			staging.staging = { offset = 0 }
+		end
+
+		self.stagingIdle = used and 0 or self.stagingIdle + 1
+		if self.stagingIdle > STAGING_KEPT then
+			self.stagingIdle = 0
+			self:releaseStaging()
 		end
 	end
 
