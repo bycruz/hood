@@ -2,11 +2,13 @@ local vk = require("vkapi") ---@cast vk vk & hood-vk.VkExtras
 
 local VKAdapter = require("hood-vk.adapter")
 local VKSurface = require("hood-vk.surface")
+local drivers = require("hood-vk.drivers")
 
 local isWindows = jit.os == "Windows"
 local isAndroid = jit.android == true
 local isIOS = jit.ios == true
 local isMac = jit.os == "OSX" and not isIOS
+local isLinux = jit.os == "Linux" and not isAndroid
 
 ---@class hood-vk.SurfacePlatform
 ---@field windows boolean?
@@ -55,6 +57,33 @@ local VKInstance = {}
 VKInstance.__index = VKInstance
 VKInstance.instanceSurfaceExtensions = instanceSurfaceExtensions
 
+--- An instance with the drivers of the machine's own GPUs and no others, where it is known which those
+--- are and each of the GPUs is there: nothing otherwise, which is every driver as it always was. The
+--- instance that fell short is left as it is, since the one made after it opens its drivers again.
+---@param create fun(): vk.Instance
+---@return vk.Instance?
+local function ownDrivers(create)
+	local globs, gpus = drivers.wanted()
+	if globs == nil then return nil end
+
+	local ok, made = drivers.with(globs, create)
+	if not ok then return nil end
+
+	local handle = made --[[@as vk.Instance]]
+	local listed, devices = pcall(handle.enumeratePhysicalDevices, handle)
+	if not listed then return nil end
+
+	local found = 0
+
+	for _, device in ipairs(devices) do
+		if vk.getPhysicalDeviceProperties(device).deviceType ~= vk.PhysicalDeviceType.CPU then
+			found = found + 1
+		end
+	end
+
+	return found >= gpus and handle or nil
+end
+
 ---@param descriptor hood.InstanceDescriptor
 function VKInstance.new(descriptor)
 	local hasValidate = false
@@ -81,17 +110,21 @@ function VKInstance.new(descriptor)
 		mac = isMac,
 	}, hasHeadless)
 
-	local handle = vk.createInstance({
-		applicationInfo = {
-			name = "Hood",
-			version = 1,
-			engineName = "Hood",
-			engineVersion = 1,
-			apiVersion = vk.ApiVersion.V1_0
-		},
-		enabledLayerNames = layers,
-		enabledExtensionNames = extensions
-	})
+	local function create()
+		return vk.createInstance({
+			applicationInfo = {
+				name = "Hood",
+				version = 1,
+				engineName = "Hood",
+				engineVersion = 1,
+				apiVersion = vk.ApiVersion.V1_0
+			},
+			enabledLayerNames = layers,
+			enabledExtensionNames = extensions
+		})
+	end
+
+	local handle = isLinux and ownDrivers(create) or create()
 
 	return setmetatable({ handle = handle, headless = hasHeadless }, VKInstance)
 end
