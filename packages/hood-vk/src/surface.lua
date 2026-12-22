@@ -156,6 +156,14 @@ function VKSurface:configure(device, config, oldSwapchain)
     	preTransform = caps.currentTransform
     end
 
+    -- A window with an alpha channel is shown with it, where the driver can; what a blended frame holds is
+    -- already multiplied by its alpha.
+    local compositeAlpha = vk.CompositeAlphaFlagBitsKHR.OPAQUE
+    local premultiplied = vk.CompositeAlphaFlagBitsKHR.PRE_MULTIPLIED
+    if self.window.hasAlpha and bit.band(caps.supportedCompositeAlpha, premultiplied) ~= 0 then
+    	compositeAlpha = premultiplied
+    end
+
     local swapchainInfo = vk.SwapchainCreateInfoKHR({
     	surface = self.handle,
 		minImageCount = imageCount,
@@ -166,7 +174,7 @@ function VKSurface:configure(device, config, oldSwapchain)
 		imageUsage = vk.ImageUsageFlagBits.COLOR_ATTACHMENT,
 		imageSharingMode = vk.SharingMode.EXCLUSIVE,
 		preTransform = preTransform,
-		compositeAlpha = vk.CompositeAlphaFlagBitsKHR.OPAQUE,
+		compositeAlpha = compositeAlpha,
 		presentMode = presentMode,
 		clipped = 1,
 		oldSwapchain = oldSwapchain and oldSwapchain.handle or nil

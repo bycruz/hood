@@ -24,6 +24,11 @@ function Instance.new(descriptor)
 	local ok, instance = pcall(require, package)
 	---@cast instance hood.InstanceBackendModule
 
+	-- One that is here and could not start, on a machine with no Vulkan driver, says why itself.
+	if not ok and not tostring(instance):find("module '" .. package .. "' not found", 1, true) then
+		error(instance, 0)
+	end
+
 	if not ok then
 		error("hood was installed without the " .. backend .. " backend: name it where hood "
 			.. "is depended on, as {\"features\": [\""

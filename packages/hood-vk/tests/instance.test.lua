@@ -60,6 +60,11 @@ test.it("instance extensions: iOS asks for a Metal surface and nothing of the Vu
 	test.falsy(has(extensions, "VK_KHR_portability_enumeration"))
 end)
 
+test.it("instance extensions: macOS asks for a Metal surface", function()
+	test.truthy(has(hoodvk.instanceSurfaceExtensions({ mac = true }, false), "VK_EXT_metal_surface"))
+	test.falsy(has(hoodvk.instanceSurfaceExtensions({ mac = true }, false), "VK_KHR_xlib_surface"))
+end)
+
 test.it("instance extensions: a headless instance asks for no surface extension", function()
 	local extensions = hoodvk.instanceSurfaceExtensions({ ios = true }, true)
 	test.equal(#extensions, 0)

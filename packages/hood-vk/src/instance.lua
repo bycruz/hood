@@ -6,19 +6,21 @@ local VKSurface = require("hood-vk.surface")
 local isWindows = jit.os == "Windows"
 local isAndroid = jit.android == true
 local isIOS = jit.ios == true
+local isMac = jit.os == "OSX" and not isIOS
 
 ---@class hood-vk.SurfacePlatform
 ---@field windows boolean?
 ---@field android boolean?
 ---@field ios boolean?
+---@field mac boolean?
 
 --- The instance extensions a windowed instance needs for the surface its window will be given. A
 --- headless instance makes no surface and asks for none of it.
 ---
 --- iOS Vulkan is MoltenVK, which presents through VK_EXT_metal_surface from a CAMetalLayer. It is
 --- linked into the app and called without a Vulkan loader, so portability enumeration is not asked
---- for: that extension is the loader's own, and MoltenVK refuses an instance that names it. macOS
---- is not on this path yet, and keeps its Xlib surface selection unchanged.
+--- for: that extension is the loader's own, and MoltenVK refuses an instance that names it.
+--- macOS presents the same way; see `VKInstance.new` for how it is asked.
 ---@param platform hood-vk.SurfacePlatform
 ---@param headless boolean
 ---@return vk.InstanceExtensionName[] extensions
@@ -26,7 +28,7 @@ local function instanceSurfaceExtensions(platform, headless)
 	if headless then
 		return {}
 	end
-	if platform.ios then
+	if platform.ios or platform.mac then
 		---@type vk.InstanceExtensionName[]
 		local extensions = { "VK_KHR_surface", "VK_EXT_metal_surface" }
 		return extensions
@@ -77,9 +79,10 @@ function VKInstance.new(descriptor)
 		windows = isWindows,
 		android = isAndroid,
 		ios = isIOS,
+		mac = isMac,
 	}, hasHeadless)
 
-	local handle = vk.createInstance({
+	local info = {
 		applicationInfo = {
 			name = "Hood",
 			version = 1,
@@ -89,7 +92,22 @@ function VKInstance.new(descriptor)
 		},
 		enabledLayerNames = layers,
 		enabledExtensionNames = extensions
-	})
+	}
+	local handle
+	if isMac then
+		-- The loader leaves MoltenVK out unless a program says it can do with a Vulkan that is not all of
+		-- it, and MoltenVK called with no loader before it may refuse to be asked that.
+		local plain = { unpack(extensions) }
+		extensions[#extensions + 1] = "VK_KHR_portability_enumeration"
+		info.flags = vk.InstanceCreateFlagBits.ENUMERATE_PORTABILITY_BIT_KHR
+		local made, instance = pcall(vk.createInstance, info)
+		if made then
+			handle = instance
+		else
+			info.flags, info.enabledExtensionNames = nil, plain
+		end
+	end
+	handle = handle or vk.createInstance(info)
 
 	return setmetatable({ handle = handle, headless = hasHeadless }, VKInstance)
 end
