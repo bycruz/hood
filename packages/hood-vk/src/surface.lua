@@ -157,11 +157,18 @@ function VKSurface:configure(device, config, oldSwapchain)
     end
 
     -- A window with an alpha channel is shown with it, where the driver can; what a blended frame holds is
-    -- already multiplied by its alpha.
+    -- already multiplied by its alpha. A driver that lists neither is not one that cannot: NVIDIA's
+    -- lists only opaque on X11, and leaves the alpha for the compositor all the same.
     local compositeAlpha = vk.CompositeAlphaFlagBitsKHR.OPAQUE
     local premultiplied = vk.CompositeAlphaFlagBitsKHR.PRE_MULTIPLIED
-    if self.window.hasAlpha and bit.band(caps.supportedCompositeAlpha, premultiplied) ~= 0 then
-    	compositeAlpha = premultiplied
+    local inherit = vk.CompositeAlphaFlagBitsKHR.INHERIT
+    if self.window.hasAlpha then
+    	if bit.band(caps.supportedCompositeAlpha, premultiplied) ~= 0 then
+    		compositeAlpha = premultiplied
+    	elseif bit.band(caps.supportedCompositeAlpha, inherit) ~= 0 then
+    		-- The driver leaves it to the window system, and what the window was made as is what says it.
+    		compositeAlpha = inherit
+    	end
     end
 
     local swapchainInfo = vk.SwapchainCreateInfoKHR({
