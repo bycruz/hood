@@ -73,3 +73,44 @@ test.skipIf(jit.os ~= "Linux")("the variable is gone after the drivers are open,
 	test.falsy((drivers.with("intel*", function() error("no driver") end)))
 	test.equal(os.getenv("VK_LOADER_DRIVERS_SELECT"), nil)
 end)
+
+test.it("only pages nobody has written to are let go of", function()
+	if jit.os ~= "Linux" then return end
+
+	local ffi = require("ffi")
+	ffi.cdef [[
+		void *hood_test_mmap(void *at, size_t size, int prot, int flags, int file, long offset) __asm__("mmap");
+		int hood_test_mprotect(void *at, size_t size, int prot) __asm__("mprotect");
+		int hood_test_open(const char *path, int flags) __asm__("open");
+		int hood_test_mincore(void *at, size_t size, unsigned char *into) __asm__("mincore");
+	]]
+
+	local path = os.tmpname()
+	local file = assert(io.open(path, "wb"))
+	file:write(("x"):rep(8 * 4096))
+	file:close()
+
+	--- The file mapped privately, read, written to where asked, and made read-only as a library's is.
+	---@param written boolean
+	local function map(written)
+		local at = ffi.C.hood_test_mmap(nil, 8 * 4096, 3, 2, ffi.C.hood_test_open(path, 0), 0)
+		local bytes = ffi.cast("char *", at)
+		local sum = 0
+		for page = 0, 7 do sum = sum + bytes[page * 4096] end
+		test.equal(sum, 8 * ("x"):byte())
+		if written then bytes[3 * 4096] = ("y"):byte() end
+		ffi.C.hood_test_mprotect(at, 8 * 4096, 1)
+
+		return bytes
+	end
+
+	local bytes = map(true)
+	test.equal(drivers.releaseCompilers({ path }), 0, "a page of it has been written to")
+	test.equal(bytes[3 * 4096], ("y"):byte(), "and holds what was written")
+
+	local clean = map(false)
+	test.equal(drivers.releaseCompilers({ path }), 8 * 4096)
+	test.equal(clean[5 * 4096], ("x"):byte(), "what is asked for again is read back")
+	test.equal(bytes[3 * 4096], ("y"):byte())
+	os.remove(path)
+end)

@@ -1,6 +1,7 @@
 local vk = require("vkapi") ---@cast vk vk & hood-vk.VkExtras
 
 local VKBuffer = require("hood-vk.buffer")
+local drivers = require("hood-vk.drivers")
 local VKQueue = require("hood-vk.queue")
 local VKPipeline = require("hood-vk.pipeline")
 local VKCommandEncoder = require("hood-vk.command_encoder")
@@ -19,6 +20,7 @@ local VKBindGroupLayout = require("hood-vk.bind_group_layout")
 ---@field descriptorSetPools table<vk.ffi.DescriptorSet, vk.ffi.DescriptorPool> # Which pool a set came from
 ---@field _renderPassCache table<string, vk.ffi.RenderPass> # Render passes by attachment signature
 ---@field _framebufferCache table<string, vk.ffi.Framebuffer> # Framebuffers by render pass and images
+---@field _compiled boolean? # Whether a pipeline was made since the driver's compiler was last let go
 ---@field _commandPool vk.ffi.CommandPool? # Made when the first command buffer is, one per device
 local VKDevice = {}
 VKDevice.__index = VKDevice
@@ -199,6 +201,8 @@ end
 
 ---@param descriptor hood.PipelineDescriptor
 function VKDevice:createPipeline(descriptor)
+	self._compiled = true
+
 	return VKPipeline.new(self, descriptor)
 end
 
@@ -260,6 +264,16 @@ function VKDevice:createTexture(descriptor)
 	return texture
 end
 
+--- Lets the driver's shader compiler go, for an app that has made its pipelines: see
+--- `drivers.releaseCompilers`. Making another brings back what it needs.
+---@param self hood-vk.Device
+function VKDevice:releaseCompiler()
+	if not self._compiled then return end
+
+	self._compiled = false
+	drivers.releaseCompilers()
+end
+
 ---@param descriptor hood.SamplerDescriptor
 ---@param self hood-vk.Device
 function VKDevice:createSampler(descriptor)
@@ -268,6 +282,8 @@ end
 
 ---@param descriptor hood.ComputePipelineDescriptor
 function VKDevice:createComputePipeline(descriptor)
+	self._compiled = true
+
 	return VKComputePipeline.new(self, descriptor)
 end
 

@@ -80,6 +80,9 @@ function GLDevice:createTexture(descriptor)
 	return GLTexture.new(self, descriptor)
 end
 
+--- The driver's own compiler, let go: an OpenGL one compiles as late as a draw and has no such moment.
+function GLDevice:releaseCompiler() end
+
 ---@param descriptor hood.ComputePipelineDescriptor
 function GLDevice:createComputePipeline(descriptor)
 	self.ctx:makeCurrent()
