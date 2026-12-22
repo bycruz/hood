@@ -30,6 +30,13 @@ function GLQueue:waitIdle()
 	gl.finish()
 end
 
+--- Gives back the memory uploads were staged through: the driver's own here, which keeps none of it
+--- where an app can say when.
+---@return boolean settled
+function GLQueue:releaseStaging()
+	return true
+end
+
 --- Helper method to write data to a buffer
 ---@param buffer hood-gl.Buffer
 ---@param size number

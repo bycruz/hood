@@ -355,6 +355,43 @@ test.it("bind group: hundreds of groups held at once", function()
 	layout:destroy()
 end)
 
+-- A pool that filled up has room again once groups made from it are gone, and that room is what is
+-- used before the driver is asked for another pool. The driver here may hand out more sets than a pool
+-- says it has, so one that keeps to it stands in.
+test.it("bind group: a pool with room again is used before another is made", function()
+	---@type { room: number }[]
+	local pools = {}
+	local stand = setmetatable({
+		descriptorPools = {},
+		descriptorSetPools = {},
+		handle = {
+			createDescriptorPool = function(_, info)
+				pools[#pools + 1] = { room = info.maxSets }
+				return pools[#pools]
+			end,
+			allocateDescriptorSets = function(_, info)
+				local pool = info.descriptorPool
+				if pool.room == 0 then error("out of pool memory") end
+				pool.room = pool.room - 1
+				return { {} }
+			end,
+			freeDescriptorSets = function(_, pool) pool.room = pool.room + 1 end
+		}
+	}, getmetatable(device))
+	stand.descriptorPool = stand:createDescriptorPool()
+
+	local layout, sets = 0, {}
+	while #pools < 3 do sets[#sets + 1] = stand:createDescriptorSet(layout) end
+	local first = pools[1]
+	for _, set in ipairs(sets) do stand:freeDescriptorSet(set) end
+	assert(pools[3]).room = 0
+	assert(pools[2]).room = 0
+
+	local set = stand:createDescriptorSet(layout)
+	test.equal(#pools, 3, "no pool is made while one has room")
+	test.equal(stand.descriptorSetPools[set], first)
+end)
+
 -- ─── Command buffer ──────────────────────────────────────────────────────────
 
 -- A command buffer is handed back to the device's pool when it is done with, which is a call on
@@ -484,6 +521,41 @@ test.it("command buffer: staging nothing is uploaded from is given back", functi
 	test.equal(buffer.stagingBuffer, nil, "and not for as long as the buffer lives")
 
 	buffer:destroy()
+	target:destroy()
+end)
+
+-- An app that stops drawing records nothing more, so what its last uploads were staged through is
+-- given back when it says so rather than after so many frames.
+test.it("queue: staging is given back when asked", function()
+	local target = device:createBuffer({ size = 64, usages = { "VERTEX", "COPY_DST" } })
+	device.queue:writeBuffer(target, 64, ffi.new("uint8_t[64]"))
+	device.queue:waitIdle()
+
+	local held = 0
+	for _, buffer in ipairs(device.queue._buffers) do
+		if buffer.stagingBuffer ~= nil then held = held + 1 end
+	end
+	test.truthy(held > 0, "an upload leaves its staging for the next frame")
+
+	test.equal(device.queue:releaseStaging(), true)
+	for _, buffer in ipairs(device.queue._buffers) do test.equal(buffer.stagingBuffer, nil) end
+
+	-- A swapchain's command buffers are its own, and hold what its frames uploaded: all but the one whose
+	-- frame is still being drawn.
+	local buffers = {}
+	for slot = 1, 2 do
+		buffers[slot] = require("hood-vk.command_buffer").new(device)
+		require("hood-vk.command_encoder").new(device, buffers[slot]):writeBuffer(target, 64, ffi.new("uint8_t[64]"))
+	end
+	local swapchain = { commandBuffers = buffers, _slotSerial = { 0, math.huge } } --[[@as hood-vk.Swapchain]]
+	device.queue._swapchains[swapchain] = true
+	device.queue:releaseStaging()
+	device.queue._swapchains[swapchain] = nil
+	test.equal(assert(buffers[1]).stagingBuffer, nil)
+	test.truthy(assert(buffers[2]).stagingBuffer ~= nil)
+
+	device.queue:writeBuffer(target, 64, ffi.new("uint8_t[64]"))
+	device.queue:waitIdle()
 	target:destroy()
 end)
 
