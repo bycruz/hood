@@ -74,7 +74,7 @@ test.skipIf(jit.os ~= "Linux")("the variable is gone after the drivers are open,
 	test.equal(os.getenv("VK_LOADER_DRIVERS_SELECT"), nil)
 end)
 
-test.it("only pages nobody has written to are let go of", function()
+test.it("only pages nobody has written to are let go of, and only of a library that is loaded", function()
 	if jit.os ~= "Linux" then return end
 
 	local ffi = require("ffi")
@@ -82,35 +82,49 @@ test.it("only pages nobody has written to are let go of", function()
 		void *hood_test_mmap(void *at, size_t size, int prot, int flags, int file, long offset) __asm__("mmap");
 		int hood_test_mprotect(void *at, size_t size, int prot) __asm__("mprotect");
 		int hood_test_open(const char *path, int flags) __asm__("open");
-		int hood_test_mincore(void *at, size_t size, unsigned char *into) __asm__("mincore");
+		unsigned int vkEnumerateInstanceVersion(uint32_t *version);
 	]]
 
+	-- A library of its own to try it on: a copy of the Vulkan loader, which every machine that runs these
+	-- tests has.
+	require("hood-vk").new({ backend = "vulkan", flags = { "headless" } })
+	local source = nil
+	for line in assert(io.open("/proc/self/maps", "r")):lines() do
+		source = source or line:match("(/%S*libvulkan%.so%S*)$")
+	end
+	local from = assert(io.open(assert(source), "rb"))
+	local bytes = from:read("*a")
+	from:close()
 	local path = os.tmpname()
-	local file = assert(io.open(path, "wb"))
-	file:write(("x"):rep(8 * 4096))
-	file:close()
+	local into = assert(io.open(path, "wb"))
+	into:write(bytes)
+	into:close()
 
-	--- The file mapped privately, read, written to where asked, and made read-only as a library's is.
+	--- The file mapped privately, written to where asked, and made read-only as a library's is.
 	---@param written boolean
 	local function map(written)
 		local at = ffi.C.hood_test_mmap(nil, 8 * 4096, 3, 2, ffi.C.hood_test_open(path, 0), 0)
-		local bytes = ffi.cast("char *", at)
-		local sum = 0
-		for page = 0, 7 do sum = sum + bytes[page * 4096] end
-		test.equal(sum, 8 * ("x"):byte())
-		if written then bytes[3 * 4096] = ("y"):byte() end
+		local view = ffi.cast("unsigned char *", at)
+		test.equal(view[1], ("E"):byte())
+		if written then view[1] = 7 end
 		ffi.C.hood_test_mprotect(at, 8 * 4096, 1)
 
-		return bytes
+		return view
 	end
 
-	local bytes = map(true)
-	test.equal(drivers.releaseCompilers({ path }), 0, "a page of it has been written to")
-	test.equal(bytes[3 * 4096], ("y"):byte(), "and holds what was written")
+	local written = map(true)
+	test.equal(drivers.releaseCompilers({ path }), 0, "no library is loaded from it")
+
+	local library = ffi.load(path)
+	local version = ffi.new("uint32_t[1]")
+	test.equal(library.vkEnumerateInstanceVersion(version), 0)
+	local first = drivers.releaseCompilers({ path })
+	test.truthy(first > 0)
+	test.equal(written[1], 7, "a page that was written to holds what was written")
 
 	local clean = map(false)
-	test.equal(drivers.releaseCompilers({ path }), 8 * 4096)
-	test.equal(clean[5 * 4096], ("x"):byte(), "what is asked for again is read back")
-	test.equal(bytes[3 * 4096], ("y"):byte())
+	test.equal(drivers.releaseCompilers({ path }) - first, 8 * 4096)
+	test.equal(clean[1], ("E"):byte(), "what is asked for again is read back")
+	test.equal(library.vkEnumerateInstanceVersion(version), 0, "and the library runs as before")
 	os.remove(path)
 end)

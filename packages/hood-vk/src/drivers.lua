@@ -126,8 +126,13 @@ local PRESENT, OF_FILE = 0x80000000, 0x20000000
 ---@field hood_pread fun(file: number, into: ffi.cdata*, size: number, at: number): number
 ---@field hood_close fun(file: number): number
 ---@field hood_madvise fun(address: ffi.cdata*, length: number, advice: number): number
+---@field hood_dlopen fun(path: string, flags: number): ffi.cdata*
+---@field hood_dlclose fun(library: ffi.cdata*): number
 ---@type hood-vk.Libc?
 local libc = nil
+
+-- RTLD_LAZY and RTLD_NOLOAD: one more reference to a library that is loaded, and nothing for one that is not.
+local HELD = 0x5
 
 ---@return hood-vk.Libc
 local function declareLibc()
@@ -138,6 +143,8 @@ local function declareLibc()
 		ssize_t hood_pread(int file, void *into, size_t size, long at) __asm__("pread");
 		int hood_close(int file) __asm__("close");
 		int hood_madvise(void *address, size_t length, int advice) __asm__("madvise");
+		void *hood_dlopen(const char *path, int flags) __asm__("dlopen");
+		int hood_dlclose(void *library) __asm__("dlclose");
 	]]
 	local C = ffi.C --[[@as hood-vk.Libc]]
 	libc = C
@@ -173,9 +180,40 @@ local function untouched(C, pagemap, from, to, entries, room)
 	return true
 end
 
+--- The read-only mappings of the files these names are part of.
+---@param names string[]
+---@return { from: number, to: number, path: string }[]
+local function mapped(names)
+	local found = {}
+	local maps = io.open("/proc/self/maps", "r")
+	if maps == nil then return found end
+
+	for line in maps:lines() do
+		for _, name in ipairs(names) do
+			if line:find(name, 1, true) ~= nil then
+				local first, last, path = line:match("^(%x+)%-(%x+) r%-[x-]p %x+ %S+ %d+%s+(/.*)$")
+
+				if first ~= nil and last ~= nil and path ~= nil then
+					found[#found + 1] = { from = tonumber(first, 16) or 0, to = tonumber(last, 16) or 0, path = path }
+				end
+
+				break
+			end
+		end
+	end
+
+	maps:close()
+
+	return found
+end
+
 --- Takes the driver's shader compiler out of this process's memory, once every pipeline is made. Its
 --- code and tables are read back from the file, a page at a time, if another ever is: what is let go of
 --- is the mapping of pages the system has in its file cache, so it is the system that has them to spare.
+---
+--- Each library is held loaded while it is looked at: one the driver unloaded on a thread of its own
+--- between the list of mappings being read and the pages being dropped would leave its addresses to
+--- whatever was mapped there next.
 ---
 --- Only where the libraries are known by name and nothing has been written to what is let go of. Linux
 --- alone says which of its pages are which.
@@ -184,38 +222,37 @@ end
 function drivers.releaseCompilers(names)
 	names = names or COMPILERS
 
-	local maps = jit.os == "Linux" and jit.android ~= true and io.open("/proc/self/maps", "r") or nil
-	if maps == nil then return 0 end
+	if jit.os ~= "Linux" or jit.android == true then return 0 end
 
 	local C = declareLibc()
 	local pagemap = C.hood_open("/proc/self/pagemap", 0)
-	local released = 0
+	if pagemap < 0 then return 0 end
 
-	if pagemap >= 0 then
-		local room = 1024
-		local entries = ffi.new("uint64_t[?]", room)
-
-		for line in maps:lines() do
-			for _, name in ipairs(names) do
-				if line:find(name, 1, true) ~= nil then
-					local first, last = line:match("^(%x+)%-(%x+) r%-[x-]p")
-					local from, to = tonumber(first or "0", 16) or 0, tonumber(last or "0", 16) or 0
-
-					-- MADV_DONTNEED.
-					if to > from and untouched(C, pagemap, from, to, entries, room)
-						and C.hood_madvise(ffi.cast("void *", from), to - from, 4) == 0 then
-						released = released + to - from
-					end
-
-					break
-				end
-			end
+	---@type table<string, ffi.cdata*>
+	local held = {}
+	for _, mapping in ipairs(mapped(names)) do
+		if held[mapping.path] == nil then
+			local library = C.hood_dlopen(mapping.path, HELD)
+			if library ~= nil then held[mapping.path] = library end
 		end
-
-		C.hood_close(pagemap)
 	end
 
-	maps:close()
+	local room = 1024
+	local entries = ffi.new("uint64_t[?]", room)
+	local released = 0
+
+	for _, mapping in ipairs(mapped(names)) do
+		local from, size = mapping.from, mapping.to - mapping.from
+
+		-- MADV_DONTNEED.
+		if held[mapping.path] ~= nil and untouched(C, pagemap, from, mapping.to, entries, room)
+			and C.hood_madvise(ffi.cast("void *", from), size, 4) == 0 then
+			released = released + size
+		end
+	end
+
+	for _, library in pairs(held) do C.hood_dlclose(library) end
+	C.hood_close(pagemap)
 
 	return released
 end
