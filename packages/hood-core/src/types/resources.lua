@@ -37,6 +37,7 @@
 --- | "TEXTURE_BINDING"
 --- | "RENDER_ATTACHMENT"
 --- | "STORAGE_BINDING"
+--- | "TRANSIENT" # An attachment no pass reads again: what it holds is not kept, and has no memory on a GPU that draws in tiles
 
 ---@alias hood.TextureDimension
 --- | "1d"

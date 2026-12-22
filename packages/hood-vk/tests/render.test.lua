@@ -221,11 +221,12 @@ end)
 
 -- ─── Depth testing ───────────────────────────────────────────────────────────
 
-test.it("render: depth test (less) keeps the closer triangle", function()
+---@param usages hood.TextureUsage[]
+local function keepsTheCloser(usages)
 	local depthTex = ctx.device:createTexture({
 		extents = { dim = "2d", width = W, height = H },
 		format = "depth32float",
-		usages = { "RENDER_ATTACHMENT" },
+		usages = usages,
 	})
 	local depthView = depthTex:createView({})
 
@@ -275,6 +276,15 @@ test.it("render: depth test (less) keeps the closer triangle", function()
 	-- Centre of the triangle at screen (32, 32): red must dominate
 	local r, g = px.at(32, 32)
 	test.greater(r, 100) test.less(g, 100)
+end
+
+test.it("render: depth test (less) keeps the closer triangle", function()
+	keepsTheCloser({ "RENDER_ATTACHMENT" })
+end)
+
+test.it("render: a depth attachment that is not stored tests the same, after one that was", function()
+	keepsTheCloser({ "RENDER_ATTACHMENT", "TRANSIENT" })
+	keepsTheCloser({ "RENDER_ATTACHMENT" })
 end)
 
 -- ─── writeMask ───────────────────────────────────────────────────────────────

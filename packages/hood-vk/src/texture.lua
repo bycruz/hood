@@ -27,6 +27,7 @@ end
 ---@field height number?
 ---@field viewType number
 ---@field isDepth boolean?
+---@field isTransient boolean? # Whether nothing reads it after the pass that draws it
 ---@field usage number
 ---@field layout number? # Where the image currently is, as recorded by hood-vk.image
 ---@field isSwapchain boolean?
@@ -98,9 +99,12 @@ function VKTexture.new(device, descriptor)
 		initialLayout = vk.ImageLayout.UNDEFINED,
 	})
 
-	-- Device-local, falling back to the types beside it if the first heap has no room.
+	-- Device-local, falling back to the types beside it if the first heap has no room. An image that
+	-- lives for a pass takes memory that is only there if the GPU runs out of tile to keep it in.
 	local requirements = device.handle:getImageMemoryRequirements(handle)
-	local imageMemory = memory.allocate(device, requirements, vk.MemoryPropertyFlagBits.DEVICE_LOCAL, 0, "image")
+	local isTransient = bit.band(vkUsage, vk.ImageUsageFlagBits.TRANSIENT_ATTACHMENT) ~= 0
+	local imageMemory = memory.allocate(device, requirements, vk.MemoryPropertyFlagBits.DEVICE_LOCAL,
+		isTransient and vk.MemoryPropertyFlagBits.LAZILY_ALLOCATED or 0, "image")
 
 	device.handle:bindImageMemory(handle, imageMemory, 0)
 
@@ -112,6 +116,7 @@ function VKTexture.new(device, descriptor)
 		width = descriptor.extents.width,
 		height = descriptor.extents.height,
 		isDepth = isDepth,
+		isTransient = isTransient,
 		viewType = viewTypeFromExtents(descriptor.extents),
 		usage = vkUsage,
 		layout = vk.ImageLayout.UNDEFINED,

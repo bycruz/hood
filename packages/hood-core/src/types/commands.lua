@@ -46,7 +46,7 @@
 ---@field draw fun(self: hood.CommandEncoder, vertexCount: number, instanceCount: number, firstVertex: number?, firstInstance: number?)
 ---@field drawIndexed fun(self: hood.CommandEncoder, indexCount: number, instanceCount: number, firstIndex: number?, baseVertex: number?, firstInstance: number?)
 ---@field drawIndexedIndirect fun(self: hood.CommandEncoder, buffer: hood.Buffer, offset: number, drawCount: number, stride: number)
----@field writeBuffer fun(self: hood.CommandEncoder, buffer: hood.Buffer, size: number, data: ffi.cdata*, offset: number?)
+---@field writeBuffer fun(self: hood.CommandEncoder, buffer: hood.Buffer, size: number, data: ffi.cdata*, offset: number?, dataSize: number?)
 --- Vulkan only: the OpenGL backend has no glCopyNamedBufferSubData in glapi yet.
 ---@field copyBuffer fun(self: hood.CommandEncoder, source: hood.Buffer, destination: hood.Buffer, size: number, sourceOffset: number?, destinationOffset: number?)
 ---@field writeTexture fun(self: hood.CommandEncoder, texture: hood.Texture, descriptor: hood.TextureWriteDescriptor, data: ffi.cdata*)
@@ -60,6 +60,6 @@
 ---@class hood.Queue
 ---@field submit fun(self: hood.Queue, commandBuffer: hood.CommandBuffer): nil
 ---@field present fun(self: hood.Queue, swapchain: hood.Swapchain): nil
----@field writeBuffer fun(self: hood.Queue, buffer: hood.Buffer, size: number, data: ffi.cdata*, offset: number?): nil
+---@field writeBuffer fun(self: hood.Queue, buffer: hood.Buffer, size: number, data: ffi.cdata*, offset: number?, dataSize: number?): nil
 ---@field writeTexture fun(self: hood.Queue, texture: hood.Texture, descriptor: hood.TextureWriteDescriptor, data: ffi.cdata*): nil
 ---@field waitIdle fun(self: hood.Queue): nil

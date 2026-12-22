@@ -37,6 +37,7 @@ local STAGING_MIN_SIZE = 256 * 1024
 ---@field _passHasDepth boolean
 ---@field _passDepthFormat number?
 ---@field _passDepthSampled boolean?
+---@field _passDepthTransient boolean?
 ---@field _framebuffer vk.ffi.Framebuffer?
 ---@field _framebufferPass vk.ffi.RenderPass?
 ---@field _framebufferWidth number
@@ -226,8 +227,10 @@ end
 ---@param hasDepth boolean
 ---@param depthFormat number?
 ---@param depthSampled boolean?
+---@param depthTransient boolean?
 ---@return boolean
-local function _samePass(encoder, colorCount, specs, formats, sampledFlags, hasDepth, depthFormat, depthSampled)
+local function _samePass(encoder, colorCount, specs, formats, sampledFlags, hasDepth, depthFormat, depthSampled,
+	depthTransient)
 	if encoder._renderPass == nil or encoder._passColorCount ~= colorCount then
 		return false
 	end
@@ -235,7 +238,8 @@ local function _samePass(encoder, colorCount, specs, formats, sampledFlags, hasD
 		return false
 	end
 	if hasDepth and (encoder._passDepthFormat ~= depthFormat
-		or encoder._passDepthSampled ~= depthSampled) then
+		or encoder._passDepthSampled ~= depthSampled
+		or encoder._passDepthTransient ~= depthTransient) then
 		return false
 	end
 
@@ -350,7 +354,7 @@ function VKCommandEncoder:_beginRenderPass(descriptor)
 	end
 	self._colorSpecCount = colorCount
 
-	local depthFormat, depthSampled
+	local depthFormat, depthSampled, depthTransient
 	if depthAttachment then
 		local view = depthAttachment.texture --[[@as hood-vk.TextureView]]
 		local texture = view.texture
@@ -372,6 +376,8 @@ function VKCommandEncoder:_beginRenderPass(descriptor)
 		depthFormat = spec.format
 		depthSampled = finalLayout == vk.ImageLayout.SHADER_READ_ONLY_OPTIMAL
 		spec.sampled = depthSampled
+		depthTransient = texture.isTransient
+		spec.transient = depthTransient
 
 		-- This one's writes are made visible after the pass; see endRendering.
 		if depthSampled then
@@ -386,7 +392,7 @@ function VKCommandEncoder:_beginRenderPass(descriptor)
 	end
 
 	local samePass = _samePass(self, colorCount, specs, formats, sampledFlags,
-		depthAttachment ~= nil, depthFormat, depthSampled)
+		depthAttachment ~= nil, depthFormat, depthSampled, depthTransient)
 
 	assert(width ~= nil)
 	assert(height ~= nil)
@@ -419,6 +425,7 @@ function VKCommandEncoder:_beginRenderPass(descriptor)
 		self._passHasDepth = depthAttachment ~= nil
 		self._passDepthFormat = depthFormat
 		self._passDepthSampled = depthSampled
+		self._passDepthTransient = depthTransient
 	end
 
 	local swapchain = self._swapchain

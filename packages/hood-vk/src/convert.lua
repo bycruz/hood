@@ -67,6 +67,7 @@ vkConversions.textureUsage = {
 	["TEXTURE_BINDING"] = vk.ImageUsageFlagBits.SAMPLED,
 	["STORAGE_BINDING"] = vk.ImageUsageFlagBits.STORAGE,
 	["RENDER_ATTACHMENT"] = vk.ImageUsageFlagBits.COLOR_ATTACHMENT,
+	["TRANSIENT"] = vk.ImageUsageFlagBits.TRANSIENT_ATTACHMENT,
 }
 
 ---@type table<hood.CompareFunction, vk.CompareOp>

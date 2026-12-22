@@ -13,6 +13,7 @@ local pass = {}
 ---@field initialLayout number # number
 ---@field finalLayout number # number
 ---@field sampled boolean # Whether the attachment can be sampled, which decides the layout it ends in
+---@field transient boolean? # Whether what the pass leaves in it is dropped rather than stored
 
 --- What makes two render passes interchangeable.
 ---
@@ -23,7 +24,8 @@ local pass = {}
 --- The layouts a pass names are part of it, though: a pass ending an attachment in
 --- SHADER_READ_ONLY_OPTIMAL may only be used with an image created to be sampled
 --- (VUID-vkCmdBeginRenderPass-initialLayout-00897). So a pass is keyed by its attachments and
---- whether each is sampled.
+--- whether each is sampled, and by whether the depth is stored, since one that is not would lose what
+--- another pass was going to load.
 ---@param colorAttachments hood-vk.AttachmentSpec[]
 ---@param depthAttachment hood-vk.AttachmentSpec?
 ---@return string
@@ -38,6 +40,7 @@ function pass.signature(colorAttachments, depthAttachment)
 	if depthAttachment then
 		parts[#parts + 1] = "d"
 		parts[#parts + 1] = tostring(depthAttachment.format) .. (depthAttachment.sampled and "s" or "r")
+			.. (depthAttachment.transient and "t" or "")
 	end
 
 	return table.concat(parts, ",")
@@ -88,7 +91,7 @@ function pass.define(device, colorAttachments, depthAttachment)
 			format = depthAttachment.format,
 			samples = vk.SampleCountFlagBits.COUNT_1,
 			loadOp = depthAttachment.loadOp,
-			storeOp = vk.AttachmentStoreOp.STORE,
+			storeOp = depthAttachment.transient and vk.AttachmentStoreOp.DONT_CARE or vk.AttachmentStoreOp.STORE,
 			stencilLoadOp = vk.AttachmentLoadOp.DONT_CARE,
 			stencilStoreOp = vk.AttachmentStoreOp.DONT_CARE,
 			initialLayout = depthAttachment.initialLayout,
