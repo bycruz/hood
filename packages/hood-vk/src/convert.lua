@@ -23,6 +23,10 @@ vkConversions.textureViewType = {
 	["2d"] = vk.ImageViewType.TYPE_2D,
 	["3d"] = vk.ImageViewType.TYPE_3D,
 	["cube"] = vk.ImageViewType.CUBE,
+	["1d-array"] = vk.ImageViewType.TYPE_1D_ARRAY,
+	["2d-array"] = vk.ImageViewType.TYPE_2D_ARRAY,
+	["cube-array"] = vk.ImageViewType.CUBE_ARRAY,
+	-- What these were called here at first.
 	["1d_array"] = vk.ImageViewType.TYPE_1D_ARRAY,
 	["2d_array"] = vk.ImageViewType.TYPE_2D_ARRAY,
 	["cube_array"] = vk.ImageViewType.CUBE_ARRAY,

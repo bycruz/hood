@@ -25,6 +25,7 @@ function VKTextureView.new(device, texture, descriptor)
 	local viewType ---@type number
 	if descriptor.dimension then
 		viewType = vkConversions.textureViewType[descriptor.dimension]
+			or error("hood: unsupported texture view dimension: " .. tostring(descriptor.dimension))
 	else -- Infer from texture type
 		viewType = texture.viewType
 	end
