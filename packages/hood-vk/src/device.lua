@@ -1,6 +1,7 @@
 local vk = require("vkapi") ---@cast vk vk & hood-vk.VkExtras
 
 local VKBuffer = require("hood-vk.buffer")
+local drivers = require("hood-vk.drivers")
 local VKQueue = require("hood-vk.queue")
 local VKPipeline = require("hood-vk.pipeline")
 local VKCommandEncoder = require("hood-vk.command_encoder")
@@ -19,6 +20,7 @@ local VKBindGroupLayout = require("hood-vk.bind_group_layout")
 ---@field descriptorSetPools table<vk.ffi.DescriptorSet, vk.ffi.DescriptorPool> # Which pool a set came from
 ---@field _renderPassCache table<string, vk.ffi.RenderPass> # Render passes by attachment signature
 ---@field _framebufferCache table<string, vk.ffi.Framebuffer> # Framebuffers by render pass and images
+---@field _compiled boolean? # Whether a pipeline was made since the driver's compiler was last let go
 ---@field _commandPool vk.ffi.CommandPool? # Made when the first command buffer is, one per device
 local VKDevice = {}
 VKDevice.__index = VKDevice
@@ -86,11 +88,13 @@ function VKDevice.new(adapter)
 	return device
 end
 
--- How many sets a pool holds and how many of each descriptor they may name. A full pool is
--- joined by another, since an app with a bind group per picture outgrows one long before it runs
--- out of anything else.
-local POOL_SETS = 512
-local POOL_DESCRIPTORS = 256
+-- How many sets the first pool holds, and how many of each descriptor they may name. A driver sets
+-- aside room for every one of them when the pool is made -- about half a megabyte for five hundred on
+-- NVIDIA -- and most apps draw with a few dozen, so the first is small. A full pool is joined by one
+-- twice its size, up to the last, since an app with a bind group per picture outgrows one long before
+-- it runs out of anything else.
+local FIRST_POOL_SETS = 64
+local LAST_POOL_SETS = 512
 
 --- A pool for descriptor sets to be handed out of. A freed set returns to its pool, so an app
 --- that makes and drops them reuses the room it has.
@@ -105,15 +109,16 @@ function VKDevice:createDescriptorPool()
 		vk.DescriptorType.UNIFORM_BUFFER,
 	}
 
+	local count = math.min(LAST_POOL_SETS, FIRST_POOL_SETS * 2 ^ #self.descriptorPools)
 	local sizes = vk.DescriptorPoolSizeArray(#types)
 	for index, kind in ipairs(types) do
 		sizes[index - 1].type = kind
-		sizes[index - 1].descriptorCount = POOL_DESCRIPTORS
+		sizes[index - 1].descriptorCount = count
 	end
 
 	local pool = self.handle:createDescriptorPool({
 		flags = vk.DescriptorPoolCreateFlagBits.FREE_DESCRIPTOR_SET,
-		maxSets = POOL_SETS, poolSizeCount = #types, pPoolSizes = sizes,
+		maxSets = count, poolSizeCount = #types, pPoolSizes = sizes,
 	})
 
 	self.descriptorPools[#self.descriptorPools + 1] = pool
@@ -121,13 +126,24 @@ function VKDevice:createDescriptorPool()
 	return pool
 end
 
---- Allocate a descriptor set from the open pool, or from a new one when that is full: a pool's
---- capacity is fixed when it is made.
+--- Allocate a descriptor set from the open pool, from one of the others where sets have been handed
+--- back since it filled up, or from a new one when every pool is full: a pool's capacity is fixed when
+--- it is made.
 ---@param layout vk.ffi.DescriptorSetLayout
 ---@return vk.ffi.DescriptorSet
 ---@param self hood-vk.Device
 function VKDevice:createDescriptorSet(layout)
 	local set = self:tryDescriptorSet(self.descriptorPool, layout)
+	local pools = self.descriptorPools
+
+	for index = #pools, 1, -1 do
+		if set then break end
+
+		if pools[index] ~= self.descriptorPool then
+			set = self:tryDescriptorSet(pools[index], layout)
+			if set then self.descriptorPool = pools[index] end
+		end
+	end
 
 	if not set then
 		self.descriptorPool = self:createDescriptorPool()
@@ -135,7 +151,7 @@ function VKDevice:createDescriptorSet(layout)
 	end
 
 	if not set then
-		error("hood: a descriptor set could not be allocated from a pool of " .. POOL_SETS .. " sets")
+		error("hood: a descriptor set could not be allocated from a new pool")
 	end
 
 	self.descriptorSetPools[set] = self.descriptorPool
@@ -185,6 +201,8 @@ end
 
 ---@param descriptor hood.PipelineDescriptor
 function VKDevice:createPipeline(descriptor)
+	self._compiled = true
+
 	return VKPipeline.new(self, descriptor)
 end
 
@@ -246,6 +264,16 @@ function VKDevice:createTexture(descriptor)
 	return texture
 end
 
+--- Lets the driver's shader compiler go, for an app that has made its pipelines: see
+--- `drivers.releaseCompilers`. Making another brings back what it needs.
+---@param self hood-vk.Device
+function VKDevice:releaseCompiler()
+	if not self._compiled then return end
+
+	self._compiled = false
+	drivers.releaseCompilers()
+end
+
 ---@param descriptor hood.SamplerDescriptor
 ---@param self hood-vk.Device
 function VKDevice:createSampler(descriptor)
@@ -254,6 +282,8 @@ end
 
 ---@param descriptor hood.ComputePipelineDescriptor
 function VKDevice:createComputePipeline(descriptor)
+	self._compiled = true
+
 	return VKComputePipeline.new(self, descriptor)
 end
 

@@ -71,7 +71,7 @@ function VKSwapchain.new(device, format, info)
 	-- Framebuffer cache: renderPass -> "WxH" string -> imageIdx -> VkFramebuffer
 	local framebufferCache = {}
 
-	return setmetatable({
+	local swapchain = setmetatable({
 		images = images,
 		imageCount = #images,
 		imageViews = imageViews,
@@ -89,6 +89,9 @@ function VKSwapchain.new(device, format, info)
 		width = info.imageExtent.width,
 		height = info.imageExtent.height,
 	}, VKSwapchain)
+	device.queue._swapchains[swapchain] = true
+
+	return swapchain
 end
 
 -- How long an acquire waits for an image, in nanoseconds.
@@ -224,6 +227,7 @@ end
 
 function VKSwapchain:destroy()
 	self:_destroySyncObjects()
+	self.device.queue._swapchains[self] = nil
 
 	-- Destroy pre-allocated command buffers
 	for _, buf in ipairs(self.commandBuffers) do

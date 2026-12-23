@@ -10,6 +10,7 @@
 ---@field createTexture fun(self: hood.Device, descriptor: hood.TextureDescriptor): hood.Texture
 ---@field createTextureView fun(self: hood.Device, descriptor: hood.TextureViewDescriptor): hood.TextureView
 ---@field createComputePipeline fun(self: hood.Device, descriptor: hood.ComputePipelineDescriptor): hood.ComputePipeline
+---@field releaseCompiler fun(self: hood.Device) # Lets go of what the driver compiles shaders with, once an app has made its pipelines
 
 ---@class hood.AdapterConfig
 ---@field powerPreference? "low-power" | "high-performance"

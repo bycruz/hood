@@ -8,6 +8,7 @@ local vk = require("vkapi") ---@cast vk vk & hood-vk.VkExtras
 ---@field _encoder hood-vk.CommandEncoder? # Encoder reused for this buffer across frames
 ---@field stagingBuffer hood-vk.Buffer? # Upload memory kept across frames that reuse this buffer
 ---@field stagingResources hood-vk.Buffer[]? # Staging buffers this buffer outgrew
+---@field unsubmitted boolean? # Set from when it is recorded into until it is submitted: what it copies from has to stay
 ---@field recyclable boolean # Whether the queue may hand it back to the device once submitted
 ---@field stagingIdle number # How many recordings in a row have uploaded nothing
 local VKCommandBuffer = {}
@@ -64,6 +65,14 @@ function VKCommandBuffer:reset()
 		end
 	end
 
+	self:releaseOutgrown()
+
+	self._swapchain = nil
+end
+
+--- Let go of the staging buffers a recording outgrew, once the copies recorded from them are done.
+---@param self hood-vk.CommandBuffer
+function VKCommandBuffer:releaseOutgrown()
 	if self.stagingResources then
 		for _, buffer in ipairs(self.stagingResources) do
 			buffer:destroy()
@@ -71,14 +80,14 @@ function VKCommandBuffer:reset()
 
 		self.stagingResources = nil
 	end
-
-	self._swapchain = nil
 end
 
 --- Let go of the staging buffer, for an upload already submitted and waited for: what it
 --- holds is a buffer the size of whatever was uploaded, and nothing is about to reuse it.
 ---@param self hood-vk.CommandBuffer
 function VKCommandBuffer:releaseStaging()
+	self:releaseOutgrown()
+
 	if self.stagingBuffer then
 		self.stagingBuffer:destroy()
 		self.stagingBuffer = nil

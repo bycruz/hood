@@ -63,3 +63,4 @@
 ---@field writeBuffer fun(self: hood.Queue, buffer: hood.Buffer, size: number, data: ffi.cdata*, offset: number?, dataSize: number?): nil
 ---@field writeTexture fun(self: hood.Queue, texture: hood.Texture, descriptor: hood.TextureWriteDescriptor, data: ffi.cdata*): nil
 ---@field waitIdle fun(self: hood.Queue): nil
+---@field releaseStaging fun(self: hood.Queue): boolean # Gives back what uploads were staged through, once nothing is being drawn; false while a submission still holds some

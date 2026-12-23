@@ -111,4 +111,150 @@ function drivers.with(globs, make)
 	return ok, made
 end
 
+-- The libraries a driver compiles shaders with, as their files are called. What they run and read is tens
+-- of megabytes, all of it done with once an app's pipelines are made.
+local COMPILERS = { "/libnvidia-gpucomp.so", "/libnvidia-glvkspirv.so", "/libLLVM" }
+
+local PAGE = 4096
+
+-- In an entry of /proc/self/pagemap, by its upper half: the page is in memory, and it is the file's own
+-- rather than a copy this process has written to.
+local PRESENT, OF_FILE = 0x80000000, 0x20000000
+
+---@class hood-vk.Libc
+---@field hood_open fun(path: string, flags: number): number
+---@field hood_pread fun(file: number, into: ffi.cdata*, size: number, at: number): number
+---@field hood_close fun(file: number): number
+---@field hood_madvise fun(address: ffi.cdata*, length: number, advice: number): number
+---@field hood_dlopen fun(path: string, flags: number): ffi.cdata*
+---@field hood_dlclose fun(library: ffi.cdata*): number
+---@type hood-vk.Libc?
+local libc = nil
+
+-- RTLD_LAZY and RTLD_NOLOAD: one more reference to a library that is loaded, and nothing for one that is not.
+local HELD = 0x5
+
+---@return hood-vk.Libc
+local function declareLibc()
+	if libc ~= nil then return libc end
+
+	ffi.cdef [[
+		int hood_open(const char *path, int flags) __asm__("open");
+		ssize_t hood_pread(int file, void *into, size_t size, long at) __asm__("pread");
+		int hood_close(int file) __asm__("close");
+		int hood_madvise(void *address, size_t length, int advice) __asm__("madvise");
+		void *hood_dlopen(const char *path, int flags) __asm__("dlopen");
+		int hood_dlclose(void *library) __asm__("dlclose");
+	]]
+	local C = ffi.C --[[@as hood-vk.Libc]]
+	libc = C
+
+	return C
+end
+
+--- Whether every page of a mapping that is in memory is the file's own. A page this process has written
+--- to is not one to let go of: what was written would go with it.
+---@param C hood-vk.Libc
+---@param pagemap number # /proc/self/pagemap, open
+---@param from number
+---@param to number
+---@param entries ffi.cdata*
+---@param room number # How many entries fit
+---@return boolean
+local function untouched(C, pagemap, from, to, entries, room)
+	local words = ffi.cast("uint32_t *", entries)
+	local page, last = from / PAGE, to / PAGE
+
+	while page < last do
+		local count = math.min(room, last - page)
+		if tonumber(C.hood_pread(pagemap, entries, count * 8, page * 8)) ~= count * 8 then return false end
+
+		for index = 0, count - 1 do
+			local flags = words[index * 2 + 1]
+			if bit.band(flags, PRESENT) ~= 0 and bit.band(flags, OF_FILE) == 0 then return false end
+		end
+
+		page = page + count
+	end
+
+	return true
+end
+
+--- The read-only mappings of the files these names are part of.
+---@param names string[]
+---@return { from: number, to: number, path: string }[]
+local function mapped(names)
+	local found = {}
+	local maps = io.open("/proc/self/maps", "r")
+	if maps == nil then return found end
+
+	for line in maps:lines() do
+		for _, name in ipairs(names) do
+			if line:find(name, 1, true) ~= nil then
+				local first, last, path = line:match("^(%x+)%-(%x+) r%-[x-]p %x+ %S+ %d+%s+(/.*)$")
+
+				if first ~= nil and last ~= nil and path ~= nil then
+					found[#found + 1] = { from = tonumber(first, 16) or 0, to = tonumber(last, 16) or 0, path = path }
+				end
+
+				break
+			end
+		end
+	end
+
+	maps:close()
+
+	return found
+end
+
+--- Takes the driver's shader compiler out of this process's memory, once every pipeline is made. Its
+--- code and tables are read back from the file, a page at a time, if another ever is: what is let go of
+--- is the mapping of pages the system has in its file cache, so it is the system that has them to spare.
+---
+--- Each library is held loaded while it is looked at: one the driver unloaded on a thread of its own
+--- between the list of mappings being read and the pages being dropped would leave its addresses to
+--- whatever was mapped there next.
+---
+--- Only where the libraries are known by name and nothing has been written to what is let go of. Linux
+--- alone says which of its pages are which.
+---@param names string[]? # Parts of the files' paths, for a test
+---@return number bytes # How much address space was let go of
+function drivers.releaseCompilers(names)
+	names = names or COMPILERS
+
+	if jit.os ~= "Linux" or jit.android == true then return 0 end
+
+	local C = declareLibc()
+	local pagemap = C.hood_open("/proc/self/pagemap", 0)
+	if pagemap < 0 then return 0 end
+
+	---@type table<string, ffi.cdata*>
+	local held = {}
+	for _, mapping in ipairs(mapped(names)) do
+		if held[mapping.path] == nil then
+			local library = C.hood_dlopen(mapping.path, HELD)
+			if library ~= nil then held[mapping.path] = library end
+		end
+	end
+
+	local room = 1024
+	local entries = ffi.new("uint64_t[?]", room)
+	local released = 0
+
+	for _, mapping in ipairs(mapped(names)) do
+		local from, size = mapping.from, mapping.to - mapping.from
+
+		-- MADV_DONTNEED.
+		if held[mapping.path] ~= nil and untouched(C, pagemap, from, mapping.to, entries, room)
+			and C.hood_madvise(ffi.cast("void *", from), size, 4) == 0 then
+			released = released + size
+		end
+	end
+
+	for _, library in pairs(held) do C.hood_dlclose(library) end
+	C.hood_close(pagemap)
+
+	return released
+end
+
 return drivers

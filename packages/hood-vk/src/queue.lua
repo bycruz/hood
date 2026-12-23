@@ -17,6 +17,7 @@ local VKCommandEncoder = require("hood-vk.command_encoder")
 ---@field _doomed { serial: number, dispose: fun(...), a: any, b: any, c: any }[] # Resources waiting for their last reader to finish
 ---@field _doomedSpare { serial: number, dispose: fun(...), a: any, b: any, c: any }[] # Entries a finished destruction gave back
 ---@field _buffers hood-vk.CommandBuffer[] # Command buffers waiting to record the next pending writes
+---@field _swapchains table<hood-vk.Swapchain, boolean> # The ones there are, whose command buffers are their own
 ---@field _pending hood-vk.CommandBuffer? # Where writes not yet submitted are recorded
 ---@field _pendingEncoder hood-vk.CommandEncoder? # And the encoder over it
 ---@field _collecting boolean # Set while fences are being checked, which frees can re-enter
@@ -42,6 +43,7 @@ function VKQueue.new(device, familyIdx, idx)
 		_doomed = {},
 		_doomedSpare = {},
 		_buffers = {},
+		_swapchains = {},
 		_collecting = false,
 	}, VKQueue)
 end
@@ -65,6 +67,38 @@ function VKQueue:_takeBuffer()
 	local buffer = table.remove(self._buffers)
 
 	return buffer or VKCommandBuffer.new(self.device)
+end
+
+--- Gives back the memory uploads were staged through, for an app that has stopped drawing. A command
+--- buffer keeps its own for as long as frames go on uploading and drops it after a second or so of
+--- frames that do not, and an app that stands still records no frames for that to be counted in: the
+--- last pictures it uploaded would stay in memory twice for as long as nothing changes.
+---
+--- Writes no frame has come to carry are submitted by themselves, since what they are staged in is held
+--- until they are. Nothing is waited for: a buffer whose submission is still running keeps its memory.
+---@return boolean settled # Whether every submission had finished, and so nothing is left to give back
+---@param self hood-vk.Queue
+function VKQueue:releaseStaging()
+	self:_submitPending()
+	self:_collect()
+
+	local buffers = self._buffers
+
+	for index = 1, #buffers do
+		buffers[index]:releaseStaging()
+	end
+
+	-- A frame records its own uploads, and into the buffer of the image it is drawn to: each of those is
+	-- recorded again only when its image comes round, which needs a frame too.
+	for swapchain in pairs(self._swapchains) do
+		for slot, buffer in ipairs(swapchain.commandBuffers) do
+			if not buffer.unsubmitted and (swapchain._slotSerial[slot] or 0) <= self._completed then
+				buffer:releaseStaging()
+			end
+		end
+	end
+
+	return #self._inflight == 0
 end
 
 --- A submission's table, kept from an earlier one rather than made for this one.
@@ -304,6 +338,7 @@ function VKQueue:_submitPending()
 	entry.serial = self._serial
 	entry.fence = fence
 	entry.buffer = pending
+	pending.unsubmitted = false
 	self._inflight[#self._inflight + 1] = entry
 end
 
@@ -421,6 +456,8 @@ function VKQueue:submit(buffer)
 	entry.serial = self._serial
 	entry.fence = fence
 	entry.buffer = pending
+	if pending then pending.unsubmitted = false end
+	buffer.unsubmitted = false
 	-- A swapchain buffer belongs to its image slot and is recorded again when that slot comes
 	-- round, so only a buffer the device made comes back to the device.
 	entry.frame = buffer.recyclable and buffer or nil

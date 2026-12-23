@@ -94,6 +94,7 @@ function VKCommandEncoder.new(device, reuseBuffer)
 
 	if reuseBuffer then
 		buffer:reset()
+		buffer.unsubmitted = true
 	end
 
 	device.handle:beginCommandBuffer(buffer.handle, beginInfo)
