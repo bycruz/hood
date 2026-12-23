@@ -126,8 +126,7 @@ convert.frontFace = {
 	["counter-clockwise"] = C.WGPUFrontFace_CCW,
 }
 
---- Vertex attribute formats by type and size, as in `hood-vk.pipeline`. There is none of three
---- components smaller than 32 bits.
+--- Vertex attribute formats by type and size, as in `hood-vk.pipeline`.
 local attributeFormats = {
 	f32 = { C.WGPUVertexFormat_Float32, C.WGPUVertexFormat_Float32x2, C.WGPUVertexFormat_Float32x3,
 		C.WGPUVertexFormat_Float32x4 },
@@ -149,11 +148,20 @@ local normalizedFormats = {
 	u8 = { C.WGPUVertexFormat_Unorm8, C.WGPUVertexFormat_Unorm8x2, nil, C.WGPUVertexFormat_Unorm8x4 },
 }
 
+local componentSize = { f16 = 2, i16 = 2, u16 = 2, i8 = 1, u8 = 1 }
+
 ---@param attribute hood.VertexLayout.Attribute
+---@param stride number
 ---@return number
-function convert.attributeFormat(attribute)
+function convert.attributeFormat(attribute, stride)
 	local formats = attribute.normalized and normalizedFormats[attribute.type] or attributeFormats[attribute.type]
-	local format = formats and formats[attribute.size]
+	local size = attribute.size
+	-- There is no format of three small components. A shader may declare fewer than it is given, so four do
+	-- where the fourth is still inside of the vertex.
+	if size == 3 and componentSize[attribute.type] and attribute.offset + 4 * componentSize[attribute.type] <= stride then
+		size = 4
+	end
+	local format = formats and formats[size]
 	if not format then
 		error(string.format("Unsupported vertex attribute: type=%s size=%d normalized=%s",
 			attribute.type, attribute.size, tostring(attribute.normalized or false)))

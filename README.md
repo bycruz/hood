@@ -18,7 +18,7 @@ Based upon the WebGPU and Vulkan specifications.
 | OpenGL 4.3+ | ✅      | ✅    | ❌    |
 | Vulkan      | ✅      | ✅    | ❌    |
 
-The WebGPU backend runs in browsers, with [lj](https://github.com/bycruz/lj) as the Lua VM. It takes
+The WebGPU backend runs in browsers, with [lunajit](https://github.com/lunajit/lunajit) as the Lua VM. It takes
 WGSL shaders.
 
 ## Installation

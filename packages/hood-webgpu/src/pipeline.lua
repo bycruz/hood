@@ -27,7 +27,7 @@ local function describeBuffers(into, buffers)
 
 		for at, attribute in ipairs(buffer.attributes) do
 			local target = attributes[at - 1]
-			target.format = convert.attributeFormat(attribute)
+			target.format = convert.attributeFormat(attribute, buffer:getStride())
 			target.offset = attribute.offset
 			-- Locations run on across the buffers, as in `VertexLayout.resolveLocations`.
 			target.shaderLocation = attribute.location or location

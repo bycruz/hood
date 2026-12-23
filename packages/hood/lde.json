@@ -23,7 +23,8 @@
 	"features": {
 		"vk": ["hood-vk"],
 		"gl": ["hood-gl"],
-		"webgpu": ["hood-webgpu"]
+		"webgpu": ["hood-webgpu"],
+		"web": ["hood-webgpu"]
 	},
 	"devDependencies": {
 		"lde-test": {
