@@ -1,0 +1,16 @@
+{
+	"name": "hood-webgpu",
+	"description": "The WebGPU backend of hood, for the web",
+	"authors": ["David Cruz <david@bycruz.dev>"],
+	"version": "0.1.0",
+	"dependencies": {
+		"hood-core": {
+			"path": "../hood-core"
+		}
+	},
+	"devDependencies": {
+		"lde-test": {
+			"git": "https://github.com/lde-org/lde"
+		}
+	}
+}

@@ -18,6 +18,9 @@ Based upon the WebGPU and Vulkan specifications.
 | OpenGL 4.3+ | ✅      | ✅    | ❌    |
 | Vulkan      | ✅      | ✅    | ❌    |
 
+The WebGPU backend runs in browsers, with [lj](https://github.com/bycruz/lj) as the Lua VM. It takes
+WGSL shaders.
+
 ## Installation
 
 Use this package with the [lde](https://lde.sh/) package manager.
@@ -27,7 +30,7 @@ lde add hood
 ```
 
 Edit the `"features"` in `lde.json` to enable the desired backend.  
-Accepted options are `"gl"` and `"vk"`
+Accepted options are `"gl"`, `"vk"` and `"webgpu"`
 
 ```jsonc
 "dependencies": {

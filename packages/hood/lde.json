@@ -14,11 +14,16 @@
 		"hood-gl": {
 			"path": "../hood-gl",
 			"optional": true
+		},
+		"hood-webgpu": {
+			"path": "../hood-webgpu",
+			"optional": true
 		}
 	},
 	"features": {
 		"vk": ["hood-vk"],
-		"gl": ["hood-gl"]
+		"gl": ["hood-gl"],
+		"webgpu": ["hood-webgpu"]
 	},
 	"devDependencies": {
 		"lde-test": {

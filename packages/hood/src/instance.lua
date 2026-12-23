@@ -7,6 +7,14 @@ local Instance = {}
 local PACKAGES = {
 	vulkan = "hood-vk",
 	opengl = "hood-gl",
+	webgpu = "hood-webgpu",
+}
+
+--- The feature that installs each of them.
+local FEATURES = {
+	vulkan = "vk",
+	opengl = "gl",
+	webgpu = "webgpu",
 }
 
 ---@param descriptor hood.InstanceDescriptor
@@ -32,7 +40,7 @@ function Instance.new(descriptor)
 	if not ok then
 		error("hood was installed without the " .. backend .. " backend: name it where hood "
 			.. "is depended on, as {\"features\": [\""
-			.. (backend == "vulkan" and "vk" or "gl") .. "\"]}")
+			.. FEATURES[backend] .. "\"]}")
 	end
 
 	return instance.new(descriptor)

@@ -113,7 +113,7 @@
 --- | "greater-equal"
 --- | "always"
 
----@alias hood.InstanceBackend "vulkan" | "opengl"
+---@alias hood.InstanceBackend "vulkan" | "opengl" | "webgpu"
 ---@alias hood.InstanceFlag "validate" | "headless"
 
 --- TODO: This will be entirely removed and reworked, use with caution
@@ -131,6 +131,7 @@
 ---@alias hood.ShaderModule
 ---| { type: "glsl", source: string }
 ---| { type: "spirv", source: string }
+---| { type: "wgsl", source: string }
 
 ---@alias hood.Color { r: number, g: number, b: number, a: number }
 
