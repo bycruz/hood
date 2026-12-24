@@ -44,6 +44,7 @@ local STAGING_KEPT = 60
 ---@field layout hood-webgpu.ResolvedLayout? # Of the pipeline
 ---@field computePipeline hood-webgpu.ComputePipeline?
 ---@field bindGroup hood-webgpu.BindGroup? # The one of group 0, which is all hood has
+---@field isBound boolean # Whether the bind group is set for the pipeline
 ---@field staging hood-webgpu.Staging[]
 ---@field idle number # Recordings in a row without an upload
 local CommandEncoder = {}
@@ -58,7 +59,7 @@ function CommandEncoder.new(device)
 	end
 
 	encoder.handle = C.wgpuDeviceCreateCommandEncoder(device.handle, nil)
-	encoder.layout, encoder.computePipeline, encoder.bindGroup = nil, nil, nil
+	encoder.layout, encoder.computePipeline, encoder.bindGroup, encoder.isBound = nil, nil, nil, true
 	return encoder
 end
 
@@ -168,7 +169,7 @@ function CommandEncoder:beginRendering(descriptor)
 	if not size then error("hood: a pass needs something to draw to") end
 
 	self.width, self.height = size.width, size.height
-	self.layout, self.bindGroup = nil, nil
+	self.layout, self.bindGroup, self.isBound = nil, nil, true
 	self.pass = C.wgpuCommandEncoderBeginRenderPass(self.handle, passDescriptor)
 end
 
@@ -193,7 +194,7 @@ function CommandEncoder:setPipeline(pipeline)
 	-- for it, if its shaders declare the bindings differently.
 	if self.layout ~= pipeline.layout then
 		self.layout = pipeline.layout
-		if self.bindGroup then self:setBindGroup(0, self.bindGroup) end
+		self.isBound = false
 	end
 end
 
@@ -202,9 +203,16 @@ end
 function CommandEncoder:setBindGroup(index, bindGroup)
 	if index ~= 0 then error("hood: a pipeline only has bind group 0") end
 	self.bindGroup = bindGroup
+	self.isBound = false
+end
 
-	local layout = self.layout
-	if not layout then return end -- Bound with the pipeline.
+--- Binds what `setBindGroup` was given. Only a draw or a dispatch can tell: until then the pipeline or
+--- the bind group may be replaced, and the two that are set do not have to fit each other.
+function CommandEncoder:bind()
+	if self.isBound then return end
+	local bindGroup, layout = self.bindGroup, self.layout
+	if not bindGroup or not layout then return end
+	self.isBound = true
 
 	local group = bindGroup.groups[layout] or bindGroup:create(layout)
 	if self.pass then
@@ -249,6 +257,7 @@ end
 ---@param firstVertex number?
 ---@param firstInstance number?
 function CommandEncoder:draw(vertexCount, instanceCount, firstVertex, firstInstance)
+	self:bind()
 	C.wgpuRenderPassEncoderDraw(self:openPass(), vertexCount, instanceCount or 1, firstVertex or 0, firstInstance or 0)
 end
 
@@ -258,6 +267,7 @@ end
 ---@param baseVertex number?
 ---@param firstInstance number?
 function CommandEncoder:drawIndexed(indexCount, instanceCount, firstIndex, baseVertex, firstInstance)
+	self:bind()
 	C.wgpuRenderPassEncoderDrawIndexed(self:openPass(), indexCount, instanceCount or 1, firstIndex or 0,
 		baseVertex or 0, firstInstance or 0)
 end
@@ -268,6 +278,7 @@ end
 ---@param stride number
 function CommandEncoder:drawIndexedIndirect(buffer, offset, drawCount, stride)
 	local pass = self:openPass()
+	self:bind()
 	for index = 0, drawCount - 1 do
 		C.wgpuRenderPassEncoderDrawIndexedIndirect(pass, buffer.handle, (offset or 0) + index * stride)
 	end
@@ -385,9 +396,9 @@ end
 function CommandEncoder:setComputePipeline(pipeline)
 	self.computePipeline = pipeline
 	self.layout = pipeline.layout
+	self.isBound = false
 	if not self.computePass then return end
 	C.wgpuComputePassEncoderSetPipeline(self.computePass, pipeline.handle)
-	if self.bindGroup then self:setBindGroup(0, self.bindGroup) end
 end
 
 ---@param x number
@@ -395,6 +406,7 @@ end
 ---@param z number
 function CommandEncoder:dispatchWorkgroups(x, y, z)
 	if not self.computePass then error("hood: there is no open compute pass") end
+	self:bind()
 	C.wgpuComputePassEncoderDispatchWorkgroups(self.computePass, x, y, z)
 end
 
@@ -403,6 +415,7 @@ function CommandEncoder:endComputePass()
 	C.wgpuComputePassEncoderEnd(self.computePass)
 	C.wgpuComputePassEncoderRelease(self.computePass)
 	self.computePass, self.computePipeline, self.layout, self.bindGroup = nil, nil, nil, nil
+	self.isBound = true
 end
 
 ---@return hood.CommandBuffer

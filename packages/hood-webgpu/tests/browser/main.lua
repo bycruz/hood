@@ -242,6 +242,31 @@ at = render(function(encoder)
 end)
 check("a bind group stays for a pipeline which declares less", { at(0, 0) }, "11 0 51 255")
 
+-- Another pipeline takes another bind group. In between, the two that are set do not fit each other.
+do
+	local otherLayout = device:createBindGroupLayout({ { type = "uniform-buffer", binding = 0, visibility = { "FRAGMENT" } } })
+	local other = pipeline({ layout = otherLayout, vertex = SAMPLE, buffers = {}, fragment = [[
+@group(0) @binding(0) var<uniform> u: vec4f;
+@fragment fn fs(@location(0) uv: vec2f) -> @location(0) vec4f { return vec4f(0, u.x, 0, 1); }]] })
+	local otherGroup = device:createBindGroup({ layout = otherLayout, entries = { { type = "uniform-buffer", binding = 0, buffer = uniform } } })
+	for _, first in ipairs({ "setPipeline", "setBindGroup" }) do
+		at = render(function(encoder)
+			encoder:setPipeline(withStorage)
+			encoder:setBindGroup(0, group)
+			encoder:draw(3)
+			if first == "setPipeline" then
+				encoder:setPipeline(other)
+				encoder:setBindGroup(0, otherGroup)
+			else
+				encoder:setBindGroup(0, otherGroup)
+				encoder:setPipeline(other)
+			end
+			encoder:draw(3)
+		end)
+		check("another pipeline and bind group, " .. first .. " first", { at(0, 0) }, "0 255 0 255")
+	end
+end
+
 -- A write recorded with the commands, of part of a texture.
 do
 	local encoder = device:createCommandEncoder()

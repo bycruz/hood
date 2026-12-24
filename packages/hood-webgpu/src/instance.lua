@@ -22,6 +22,7 @@ end
 
 ---@param config hood.AdapterConfig?
 ---@return hood-webgpu.Adapter? # Nothing where the browser has no WebGPU
+---@return string? message # Why
 function Instance:requestAdapter(config)
 	local preference = config and config.powerPreference
 	local options = wgpu.new("WGPURequestAdapterOptions", {
@@ -34,7 +35,8 @@ function Instance:requestAdapter(config)
 		C.wgpuInstanceRequestAdapter(self.handle, options, info)
 	end)
 
-	return handle and Adapter.new(self, handle)
+	if not handle then return nil, "hood: this browser has no WebGPU, or the page is neither on https nor on localhost" end
+	return Adapter.new(self, handle)
 end
 
 ---@param window winit.Window

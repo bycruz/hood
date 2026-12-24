@@ -27,11 +27,22 @@ local function onError(_, _, message)
 	error("WebGPU: " .. ffi.string(message.data, message.length), 0)
 end
 
+-- The graphics driver has crashed or was replaced, or the browser wants the memory. Nothing can be drawn
+-- from then on, and no other call says so.
+local function onLost(_, reason, message)
+	if reason == C.WGPUDeviceLostReason_Unknown then
+		error("WebGPU: the graphics device was lost, load the page again: "
+			.. (message.data ~= nil and ffi.string(message.data, message.length) or ""), 0)
+	end
+end
+
 ---@param adapter hood-webgpu.Adapter
 ---@return hood-webgpu.Device
 function Device.new(adapter)
 	local descriptor = wgpu.new("WGPUDeviceDescriptor")
 	descriptor.uncapturedErrorCallbackInfo.callback = onError
+	descriptor.deviceLostCallbackInfo.mode = C.WGPUCallbackMode_AllowSpontaneous
+	descriptor.deviceLostCallbackInfo.callback = onLost
 
 	-- Lets the indirect draws of hood start at an instance, where the GPU can.
 	local features = ffi.new("WGPUFeatureName[1]", C.WGPUFeatureName_IndirectFirstInstance)
