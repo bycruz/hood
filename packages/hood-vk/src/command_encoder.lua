@@ -755,6 +755,19 @@ function VKCommandEncoder:_flushStagedWrites()
 		vk.PipelineStageFlagBits.ALL_COMMANDS, 0, nil, 1, self.memoryBarrier)
 end
 
+--- Orders what compute shaders do to buffers with everything around them, as WebGPU does by itself:
+--- a draw after a pass reads what the pass wrote, and a pass waits for the draws which still read.
+---@private
+---@param from vk.PipelineStageFlagBits
+---@param to vk.PipelineStageFlagBits
+---@param self hood-vk.CommandEncoder
+function VKCommandEncoder:_orderCompute(from, to)
+	local barrier = self.memoryBarrier[0]
+	barrier.srcAccessMask = vk.AccessFlags.SHADER_WRITE
+	barrier.dstAccessMask = bit.bor(_stagedReadMask, vk.AccessFlags.SHADER_WRITE)
+	self.device.handle:cmdPipelineBarrier(self.buffer.handle, from, to, 0, nil, 1, self.memoryBarrier)
+end
+
 --- Hand out `size` bytes of staging memory for this command buffer, growing the buffer as
 --- needed.
 ---
@@ -987,6 +1000,7 @@ end
 function VKCommandEncoder:beginComputePass(descriptor)
 	-- Staged writes have to be visible before the dispatch reads them.
 	self:_flushStagedWrites()
+	self:_orderCompute(vk.PipelineStageFlagBits.ALL_COMMANDS, vk.PipelineStageFlagBits.ALL_COMMANDS)
 
 	-- A descriptor names one layout for the whole view, and a storage image needs GENERAL.
 	image.eachStorageTexture(self.bindGroups, _toComputeLayout, self)
@@ -1010,6 +1024,8 @@ end
 
 ---@param self hood-vk.CommandEncoder
 function VKCommandEncoder:endComputePass()
+	self:_orderCompute(vk.PipelineStageFlagBits.COMPUTE_SHADER, vk.PipelineStageFlagBits.ALL_COMMANDS)
+
 	-- Back to the layout a render pass samples from, so the same texture can be drawn with.
 	image.eachStorageTexture(self.bindGroups, _toSampleableLayout, self)
 end
