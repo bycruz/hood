@@ -1,6 +1,9 @@
+local ffi = require("ffi")
+
 local vk = require("vkapi") ---@cast vk vk & hood-vk.VkExtras
 
 local VKBuffer = require("hood-vk.buffer")
+local vkConversions = require("hood-vk.convert")
 local drivers = require("hood-vk.drivers")
 local VKQueue = require("hood-vk.queue")
 local VKPipeline = require("hood-vk.pipeline")
@@ -20,6 +23,7 @@ local VKBindGroupLayout = require("hood-vk.bind_group_layout")
 ---@field descriptorSetPools table<vk.ffi.DescriptorSet, vk.ffi.DescriptorPool> # Which pool a set came from
 ---@field _renderPassCache table<string, vk.ffi.RenderPass> # Render passes by attachment signature
 ---@field _framebufferCache table<string, vk.ffi.Framebuffer> # Framebuffers by render pass and images
+---@field _depth24plus number # The Vulkan format which "depth24plus" is on this device
 ---@field _compiled boolean? # Whether a pipeline was made since the driver's compiler was last let go
 ---@field _commandPool vk.ffi.CommandPool? # Made when the first command buffer is, one per device
 local VKDevice = {}
@@ -45,6 +49,33 @@ local function deviceExtensions(headless, supported)
 	return extensions
 end
 VKDevice.deviceExtensions = deviceExtensions
+
+ffi.cdef [[
+	typedef struct { uint32_t linearTiling, optimalTiling, buffer; } hood_vk_FormatProperties;
+	typedef void (*hood_vk_GetFormatProperties)(VkPhysicalDevice, int32_t format, hood_vk_FormatProperties *);
+]]
+
+--- "depth24plus" is 24 bits of depth or more. A GPU does not have to have the format of 24 bits, and those of
+--- Apple and many of AMD do not. One of the two is always there.
+---@param adapter hood-vk.Adapter
+---@return number
+local function depth24plus(adapter)
+	local address = vk.getInstanceProcAddr(adapter.instance.handle.handle, "vkGetPhysicalDeviceFormatProperties")
+	local getProperties = ffi.cast("hood_vk_GetFormatProperties", address)
+	local properties = ffi.new("hood_vk_FormatProperties[1]")
+	getProperties(adapter.pd, vk.Format.X8_D24_UNORM_PACK32, properties)
+
+	local isThere = bit.band(properties[0].optimalTiling, vk.FormatFeatureFlagBits.DEPTH_STENCIL_ATTACHMENT) ~= 0
+	return isThere and vk.Format.X8_D24_UNORM_PACK32 or vk.Format.D32_SFLOAT
+end
+
+--- The Vulkan format a format of hood is on this device.
+---@param format hood.TextureFormat
+---@return number?
+function VKDevice:toVkFormat(format)
+	if format == "depth24plus" then return self._depth24plus end
+	return vkConversions.textureFormat[format]
+end
 
 ---@param adapter hood-vk.Adapter
 ---@return hood-vk.Device
@@ -75,6 +106,7 @@ function VKDevice.new(adapter)
 	})
 
 	local device = setmetatable({ pd = adapter.pd, handle = handle }, VKDevice)
+	device._depth24plus = depth24plus(adapter)
 	device.queue = VKQueue.new(device, adapter.gfxQueueFamilyIdx, 0)
 
 	device.descriptorPools = {}

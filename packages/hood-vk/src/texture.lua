@@ -80,7 +80,7 @@ function VKTexture.new(device, descriptor)
 	end
 
 	assert(descriptor.format, "Texture format must be specified")
-	local format = vkConvert.textureFormat[descriptor.format]
+	local format = device:toVkFormat(descriptor.format)
 
 	local handle = device.handle:createImage({
 		imageType = vkConvert.textureType[descriptor.extents.dim],

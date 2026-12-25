@@ -32,7 +32,7 @@ function VKTextureView.new(device, texture, descriptor)
 
 	local format ---@type number
 	if descriptor.format then
-		format = vkConversions.textureFormat[descriptor.format]
+		format = device:toVkFormat(descriptor.format)
 	else -- Infer from texture format
 		format = texture.format
 	end

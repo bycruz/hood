@@ -218,7 +218,7 @@ function VKPipeline.new(device, descriptor)
 	local depthSpec = nil
 
 	for i, target in ipairs(targets) do
-		local vkFormat = vkConversions.textureFormat[target.format]
+		local vkFormat = device:toVkFormat(target.format)
 
 		if not vkFormat then
 			error("Unsupported texture format: " .. tostring(target.format))
@@ -239,7 +239,7 @@ function VKPipeline.new(device, descriptor)
 	end
 
 	if descriptor.depthStencil then
-		local depthFormat = vkConversions.textureFormat[descriptor.depthStencil.format]
+		local depthFormat = device:toVkFormat(descriptor.depthStencil.format)
 
 		if not depthFormat then
 			error("Unsupported depth format: " .. tostring(descriptor.depthStencil.format))
