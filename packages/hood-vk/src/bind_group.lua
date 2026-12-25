@@ -6,6 +6,7 @@ local vkConversions = require("hood-vk.convert")
 ---@field layout hood-vk.BindGroupLayout
 ---@field set vk.ffi.DescriptorSet?
 ---@field device hood-vk.Device
+---@field storage hood-vk.Texture[]? # The storage textures in it, which a dispatch moves to where it writes them
 local BindGroup = {}
 BindGroup.__index = BindGroup
 
@@ -19,6 +20,7 @@ function BindGroup.new(device, descriptor)
 	-- bind group per texture is an app that makes hundreds of them.
 	local set = device:createDescriptorSet(layout.handle)
 
+	local storage ---@type hood-vk.Texture[]?
 	local writes = vk.WriteDescriptorSetArray(#entries)
 	for i, entry in ipairs(entries) do
 		writes[i - 1].dstSet = set
@@ -49,6 +51,8 @@ function BindGroup.new(device, descriptor)
 			local imageInfos = vk.DescriptorImageInfoArray(1)
 			imageInfos[0].imageView = vkTextureView.handle
 			imageInfos[0].imageLayout = vk.ImageLayout.GENERAL
+			storage = storage or {}
+			storage[#storage + 1] = vkTextureView.texture
 
 			writes[i - 1].pImageInfo = imageInfos
 		elseif entry.type == "sampler" then
@@ -65,7 +69,8 @@ function BindGroup.new(device, descriptor)
 
 	device.handle:updateDescriptorSets(#entries, writes)
 
-	return setmetatable({ device = device, layout = layout, set = set, entries = entries }, BindGroup)
+	return setmetatable({ device = device, layout = layout, set = set, entries = entries, storage = storage },
+		BindGroup)
 end
 
 --- Hands the set back to the pool it came from, which is what it is to be dropped with.

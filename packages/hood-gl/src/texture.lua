@@ -12,6 +12,7 @@ local GLTextureView = require("hood-gl.texture_view")
 ---@field descriptor hood.TextureDescriptor
 ---@field format hood.TextureFormat
 ---@field destroyed boolean?
+---@field framebuffers table<hood-gl.State, hood-gl.Framebuffer>? # The last one with it as the first attachment
 local GLTexture = {}
 GLTexture.__index = GLTexture
 

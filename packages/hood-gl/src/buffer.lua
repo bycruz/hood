@@ -1,14 +1,20 @@
 local gl = require("glapi") ---@cast gl gl & hood-gl.GlConstants
 local ffi = require("ffi")
 
+local layout = require("hood-core.layout")
+
 ---@class hood-gl.Buffer
 ---@field id number
 ---@field isUniform boolean
 ---@field isStorage boolean
 ---@field descriptor hood.BufferDescriptor
 ---@field _mappedPtr ffi.cdata*?
+---@field destroyed boolean?
 local GLBuffer = {}
 GLBuffer.__index = GLBuffer
+
+--- How many were destroyed, for what still holds some to notice.
+GLBuffer.destroyedCount = 0
 
 ---@param descriptor hood.BufferDescriptor
 function GLBuffer.new(descriptor)
@@ -50,30 +56,10 @@ end
 ---@param size number bytes to write
 ---@param offset number? byte offset into the buffer, defaults to 0
 ---@param data ffi.cdata*? source data, checked when its size is knowable
-function GLBuffer:assertWriteFits(size, offset, data)
-	offset = offset or 0
-
-	if size < 0 or offset < 0 then
-		error(string.format(
-			"hood: buffer write has a negative size (%s) or offset (%s)",
-			tostring(size), tostring(offset)))
-	end
-
-	if offset + size > self.descriptor.size then
-		error(string.format(
-			"hood: buffer write of %d bytes at offset %d exceeds the %d byte buffer [%s]",
-			size, offset, self.descriptor.size,
-			table.concat(self.descriptor.usages, ", ")))
-	end
-
-	if data ~= nil then
-		local ok, sourceSize = pcall(ffi.sizeof, data)
-		if ok and type(sourceSize) == "number" and sourceSize < size then
-			error(string.format(
-				"hood: buffer write of %d bytes reads past the end of its %d byte source",
-				size, sourceSize))
-		end
-	end
+---@param dataSize number? the source's byte size, when the caller knows it
+---@param self hood-gl.Buffer
+function GLBuffer:assertWriteFits(size, offset, data, dataSize)
+	layout.assertWriteFits(self, size, offset, data, dataSize)
 end
 
 --- Signal that the CPU will read this back. The caller must still wait for the GPU first.
@@ -104,6 +90,9 @@ function GLBuffer:unmap()
 end
 
 function GLBuffer:destroy()
+	if self.destroyed then return end
+	self.destroyed = true
+	GLBuffer.destroyedCount = GLBuffer.destroyedCount + 1
 	self:unmap()
 	gl.deleteBuffers(1, ffi.new("GLuint[1]", self.id))
 end

@@ -359,10 +359,9 @@ function VKQueue:writeBuffer(buffer, size, data, offset, dataSize)
 		return
 	end
 
-	buffer:assertWriteFits(size, offset, data, dataSize)
-
 	-- A mapped buffer is written by the CPU, so nothing is recorded or submitted.
 	if buffer.isMapped then
+		buffer:assertWriteFits(size, offset, data, dataSize)
 		ffi.copy(buffer:mappedPointer(offset), data, size)
 		return
 	end

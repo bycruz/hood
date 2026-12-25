@@ -1,5 +1,6 @@
 local coreShader = require("hood-core.shader")
 
+local GLBindGroup = require("hood-gl.bind_group")
 local GLBuffer = require("hood-gl.buffer")
 local GLCommandEncoder = require("hood-gl.command_encoder")
 local GLContext = require("hood-gl.context")
@@ -25,7 +26,7 @@ end
 ---@param descriptor hood.BufferDescriptor
 ---@param self hood-gl.Device
 function GLDevice:createBuffer(descriptor)
-	self.ctx:makeCurrent()
+	self.ctx:ensureCurrent()
 	return GLBuffer.new(descriptor)
 end
 
@@ -35,7 +36,7 @@ end
 
 ---@param descriptor hood.PipelineDescriptor
 function GLDevice:createPipeline(descriptor)
-	self.ctx:makeCurrent()
+	self.ctx:ensureCurrent()
 	return GLPipeline.new(self, descriptor)
 end
 
@@ -43,17 +44,8 @@ end
 ---@return hood.BindGroup
 ---@param self hood-gl.Device
 function GLDevice:createBindGroup(descriptor)
-	-- A group is the entries a draw binds and nothing else: what it names is bound when it is
-	-- set, so there is no driver object to free. `destroy` exists for callers that free theirs.
-	return {
-		entries = descriptor.entries,
-		textures = descriptor.layout and descriptor.layout.textures,
-
-		destroy = function(self)
-			---@cast self hood.BindGroup
-			self.entries = {}
-		end,
-	}
+	self.ctx:ensureCurrent()
+	return GLBindGroup.new(descriptor)
 end
 
 ---@param given hood.BindingLayout[] | hood.ShaderSource
@@ -74,14 +66,14 @@ end
 
 ---@param descriptor hood.SamplerDescriptor
 function GLDevice:createSampler(descriptor)
-	self.ctx:makeCurrent()
+	self.ctx:ensureCurrent()
 	return GLSampler.new(descriptor)
 end
 
 ---@param descriptor hood.TextureDescriptor
 ---@param self hood-gl.Device
 function GLDevice:createTexture(descriptor)
-	self.ctx:makeCurrent()
+	self.ctx:ensureCurrent()
 	return GLTexture.new(self, descriptor)
 end
 
@@ -90,7 +82,7 @@ function GLDevice:releaseCompiler() end
 
 ---@param descriptor hood.ComputePipelineDescriptor
 function GLDevice:createComputePipeline(descriptor)
-	self.ctx:makeCurrent()
+	self.ctx:ensureCurrent()
 	return GLComputePipeline.new(self, descriptor)
 end
 

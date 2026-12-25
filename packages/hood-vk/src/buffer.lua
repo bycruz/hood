@@ -7,15 +7,15 @@ local memory = require("hood-vk.memory")
 --- Free a buffer and the memory behind it: what a destruction defers, rather than a closure.
 ---@param device hood-vk.Device
 ---@param handle vk.ffi.Buffer
----@param deviceMemory vk.ffi.DeviceMemory
+---@param deviceMemory hood-vk.Memory
 local function freeBuffer(device, handle, deviceMemory)
 	device.handle:destroyBuffer(handle)
-	device.handle:freeMemory(deviceMemory)
+	memory.free(device, deviceMemory)
 end
 
 ---@class hood-vk.Buffer: hood.Buffer
 ---@field handle vk.ffi.Buffer
----@field memory vk.ffi.DeviceMemory
+---@field memory hood-vk.Memory
 ---@field device hood-vk.Device
 ---@field descriptor hood.BufferDescriptor
 ---@field mappedBase ffi.cdata*? # Present exactly when the memory is permanently mapped
@@ -77,7 +77,7 @@ function VKBuffer.new(device, descriptor)
 	local preferredFlags = hostVisible and (tonumber(vk.MemoryPropertyFlagBits.DEVICE_LOCAL) or 0) or 0
 
 	local deviceMemory = memory.allocate(device, requirements, requiredFlags, preferredFlags, "buffer")
-	device.handle:bindBufferMemory(handle, deviceMemory, 0)
+	device.handle:bindBufferMemory(handle, deviceMemory.memory, deviceMemory.offset)
 
 	local buffer = setmetatable({
 		device = device,
@@ -90,10 +90,22 @@ function VKBuffer.new(device, descriptor)
 
 	-- Coherent memory needs no flush, and remapping per write would cost more than the write.
 	if wantsMapped then
-		buffer.mappedBase = ffi.cast("uint8_t*", device.handle:mapMemory(deviceMemory, 0, descriptor.size))
+		buffer.mappedBase = buffer:_map(0, descriptor.size)
 	end
 
 	return buffer
+end
+
+--- Where the CPU finds the memory. A block that is shared is mapped already, for as long as there is one.
+---@private
+---@param offset number
+---@param size number
+---@return ffi.cdata*
+---@param self hood-vk.Buffer
+function VKBuffer:_map(offset, size)
+	local piece = self.memory
+	if piece.block then return piece.block.mapped + piece.offset + offset end
+	return ffi.cast("uint8_t*", self.device.handle:mapMemory(piece.memory, offset, size))
 end
 
 --- Pointer to `offset` bytes into a mapped buffer, for direct CPU writes.
@@ -122,7 +134,7 @@ function VKBuffer:destroy()
 	-- the memory behind it wait for the last submission that named it.
 	if self.mappedBase then
 		self.mappedBase = nil
-		self.device.handle:unmapMemory(self.memory)
+		if not self.memory.block then self.device.handle:unmapMemory(self.memory.memory) end
 	end
 
 	local device, handle, memory = self.device, self.handle, self.memory
@@ -154,15 +166,15 @@ function VKBuffer:getMappedRange(offset, size)
 		return self.mappedBase + (offset or 0)
 	end
 
-	return self.device.handle:mapMemory(self.memory, offset or 0, size or self.descriptor.size)
+	return self:_map(offset or 0, size or self.descriptor.size)
 end
 
 function VKBuffer:unmap()
-	if self.mappedBase then
+	if self.mappedBase or self.memory.block then
 		return
 	end
 
-	self.device.handle:unmapMemory(self.memory)
+	self.device.handle:unmapMemory(self.memory.memory)
 end
 
 ---@param self hood-vk.Buffer

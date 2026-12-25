@@ -698,4 +698,96 @@ scene("a copy from one buffer to another", function(stage)
 	return stage:readBuffer(into, 32)
 end)
 
+--- Numbers which are the same everywhere.
+---@return fun(limit: number): number # From 0, below the limit
+local function dice()
+	local state = 1
+	return function(limit)
+		state = (state * 16807) % 2147483647
+		return state % limit
+	end
+end
+
+scene("many small writes, next to each other and over each other", function(stage)
+	local SIZE_OF, random = 4096, dice()
+	local buffer = stage.device:createBuffer({ size = SIZE_OF, usages = { "COPY_DST", "COPY_SRC", "MAP_READ" } })
+	local wanted, data = ffi.new("uint8_t[?]", SIZE_OF), ffi.new("uint8_t[64]")
+	stage.queue:writeBuffer(buffer, SIZE_OF, wanted, 0, SIZE_OF)
+	local answer = {}
+	for frame = 1, 5 do
+		local encoder, following = stage.device:createCommandEncoder(), 0
+		for write = 1, 1500 do
+			local size = 4 * (1 + random(16))
+			-- Mostly right after the last one.
+			local offset = random(4) > 0 and following + size <= SIZE_OF and following or 4 * random((SIZE_OF - 64) / 4)
+			following = offset + size
+			for index = 0, size - 1 do data[index] = random(256) end
+			ffi.copy(wanted + offset, data, size)
+			-- The queue writes first, whatever is recorded before.
+			if frame % 2 == 1 then
+				stage.queue:writeBuffer(buffer, size, data, offset)
+			else
+				encoder:writeBuffer(buffer, size, data, offset)
+			end
+		end
+		stage.queue:submit(encoder:finish())
+		answer[frame] = stage:readBuffer(buffer, SIZE_OF)
+		if answer[frame] ~= ffi.string(wanted, SIZE_OF) then error("frame " .. frame .. " did not write what it should have") end
+	end
+	return table.concat(answer)
+end)
+
+scene("buffers that come and go keep what is theirs", function(stage)
+	local random, held, data = dice(), {}, ffi.new("uint8_t[?]", 40000)
+	for round = 1, 400 do
+		local slot = 1 + random(40)
+		if held[slot] then held[slot].buffer:destroy() end
+		-- Of all sizes, from ones that share memory to ones that do not.
+		local size = 4 * (1 + random(random(3) == 0 and 10000 or 100))
+		ffi.fill(data, size, round % 256)
+		local buffer = stage.device:createBuffer({ size = size, usages = { "COPY_DST", "COPY_SRC", "MAP_READ" } })
+		stage.queue:writeBuffer(buffer, size, data, 0, size)
+		held[slot] = { buffer = buffer, size = size, byte = string.char(round % 256) }
+		if round % 50 == 0 then stage.queue:submit(stage.device:createCommandEncoder():finish()) end
+	end
+	local bytes = {}
+	for slot = 1, 40 do
+		local one = held[slot]
+		if one then
+			if stage:readBuffer(one.buffer, one.size) ~= one.byte:rep(one.size) then error("buffer " .. slot .. " holds something else") end
+			bytes[#bytes + 1] = one.byte:rep(4)
+			one.buffer:destroy()
+		end
+	end
+	return table.concat(bytes)
+end)
+
+scene("frames after each other, with what the last one left set", function(stage)
+	local red = stage:pipeline(COLOURED, { buffers = { COLOURED_LAYOUT }, target = { writeMask = 1 } })
+	local all = stage:pipeline(COLOURED, { buffers = { COLOURED_LAYOUT }, target = { blend = "alpha-blending" } })
+	local first, second = stage:texture(), stage:texture()
+	local views = { first:createView({}), second:createView({}) }
+	local parts = {}
+	for frame = 1, 3 do
+		-- A buffer of its own, gone after the frame: the next may get the same name from the driver.
+		local vertices = stage:buffer({ "VERTEX" }, rectangles({ -1, -1, 0, 1, 0, 1, frame / 3, 1, 1 }, { 0, -1, 1, 1, 0, 1, 1, frame / 3, 0.5 }))
+		local encoder = stage.device:createCommandEncoder()
+		for index, view in ipairs(views) do
+			stage:pass(encoder, { view }, function(recorder)
+				recorder:setViewport(0, 0, SIZE, SIZE)
+				recorder:setPipeline(red)
+				recorder:setVertexBuffer(0, vertices)
+				recorder:draw(6, 1)
+				if index == 2 then recorder:setPipeline(all) end
+				recorder:draw(6, 1, 6)
+			-- Clears every channel, though only red was written before.
+			end, { ops = { { type = "clear", color = { r = 0, g = 1, b = frame / 5, a = 1 } } } })
+		end
+		stage.queue:submit(encoder:finish())
+		vertices:destroy()
+		parts[#parts + 1] = stage:read(first) .. stage:read(second)
+	end
+	return table.concat(parts)
+end, { [at(2, 2)] = { 255, 255, 51, 255 }, [at(12, 2)] = { 255, 255, 51, 255 }, [at(2, 80)] = { 255, 255, 153, 255 } })
+
 return scenes

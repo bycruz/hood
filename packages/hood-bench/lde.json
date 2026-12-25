@@ -1,0 +1,15 @@
+{
+	"name": "hood-bench",
+	"description": "What hood costs on top of Vulkan, OpenGL and WebGPU, next to the same frames written by hand",
+	"authors": ["David Cruz <david@bycruz.dev>"],
+	"version": "0.1.0",
+	"dependencies": {
+		"hood": {
+			"path": "../hood",
+			"features": ["vk", "gl"]
+		},
+		"lusl": {
+			"version": "^0.1.0"
+		}
+	}
+}

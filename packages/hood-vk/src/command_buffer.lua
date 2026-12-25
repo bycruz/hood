@@ -8,6 +8,7 @@ local vk = require("vkapi") ---@cast vk vk & hood-vk.VkExtras
 ---@field _encoder hood-vk.CommandEncoder? # Encoder reused for this buffer across frames
 ---@field stagingBuffer hood-vk.Buffer? # Upload memory kept across frames that reuse this buffer
 ---@field stagingResources hood-vk.Buffer[]? # Staging buffers this buffer outgrew
+---@field stagingWanted number? # What one staging buffer needs to hold everything the last recording uploaded
 ---@field unsubmitted boolean? # Set from when it is recorded into until it is submitted: what it copies from has to stay
 ---@field recyclable boolean # Whether the queue may hand it back to the device once submitted
 ---@field stagingIdle number # How many recordings in a row have uploaded nothing
@@ -46,6 +47,14 @@ end
 --- finished by the time this buffer is recorded again.
 ---@param self hood-vk.CommandBuffer
 function VKCommandBuffer:reset()
+	local outgrown = self.stagingResources
+	if outgrown then
+		local wanted = self.stagingBuffer.staging.offset
+		for index = 1, #outgrown do wanted = wanted + outgrown[index].staging.offset end
+		self:releaseStaging()
+		self.stagingWanted = wanted
+	end
+
 	local staging = self.stagingBuffer
 	if staging then
 		-- The cursor is written rather than replaced: a frame's reset is not a table a frame.
@@ -64,8 +73,6 @@ function VKCommandBuffer:reset()
 			self:releaseStaging()
 		end
 	end
-
-	self:releaseOutgrown()
 
 	self._swapchain = nil
 end

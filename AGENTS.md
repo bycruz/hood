@@ -24,3 +24,6 @@ path -- layout, the UI walk, text measuring and shaping, quad batching, command 
 Measure before and after: `lde run --jit` at two frame counts (a site whose abort count grows
 with frames aborts every frame), and `--memprof` for allocation sites. beat's
 `docs/performance.md` has the full list and the tools that measure it.
+
+`lde run` in `packages/hood-bench` draws the same frames with hood and by hand, with nothing but the functions of
+the driver, and prints the time and the garbage of both. Run it before and after a change to an encoder or a queue.

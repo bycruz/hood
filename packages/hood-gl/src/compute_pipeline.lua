@@ -1,12 +1,10 @@
 local gl = require("glapi") ---@cast gl gl & hood-gl.GlConstants
-local ffi = require("ffi")
 
 local GLProgram = require("hood-gl.program")
 local coreShader = require("hood-core.shader")
 
 ---@class hood-gl.ComputePipeline
 ---@field source string
----@field compute hood-gl.RawComputePipeline?
 local GLComputePipeline = {}
 GLComputePipeline.__index = GLComputePipeline
 
@@ -16,45 +14,19 @@ function GLComputePipeline.new(device, descriptor)
 	return setmetatable({ source = coreShader.source(descriptor.module, "compute", "glsl") }, GLComputePipeline)
 end
 
----@class hood-gl.RawComputePipeline
----@field id number
-local GLRawComputePipeline = {}
-GLRawComputePipeline.__index = GLRawComputePipeline
-
-function GLRawComputePipeline.new(id)
-	return setmetatable({ id = id }, GLRawComputePipeline)
-end
-
---- GL Specific pipeline generation for the current context
---- This isn't done at pipeline creation time because contexts cannot share pipelines.
+--- Built for the current context rather than at creation: contexts cannot share pipelines.
+---@return number
 ---@param self hood-gl.ComputePipeline
 function GLComputePipeline:genForCurrentContext()
 	local pipeline = gl.genProgramPipelines(1)[1]
 
 	-- todo: destroy when pipeline is destroyed
-	local program = GLProgram.new(gl.ShaderType.Compute, self.source)
-	gl.useProgramStages(pipeline, gl.COMPUTE_SHADER_BIT, program.id)
-
-	return GLRawComputePipeline.new(pipeline)
+	gl.useProgramStages(pipeline, gl.COMPUTE_SHADER_BIT, GLProgram.new(gl.ShaderType.Compute, self.source).id)
+	return pipeline
 end
 
-function GLRawComputePipeline:bind()
-	gl.bindProgramPipeline(self.id)
-end
-
---- A compute pipeline here is the descriptor it was made from: what GL has is a program per
---- context, made when it is first dispatched and freed with the context that made it.
----@param self hood-gl.ComputePipeline
-function GLComputePipeline:destroy()
-	self.compute = nil
-end
-
-function GLRawComputePipeline:destroy()
-	gl.deleteProgramPipelines(1, ffi.new("GLuint[1]", self.id))
-end
-
-function GLRawComputePipeline:__tostring()
-	return "GLRawComputePipeline(" .. tostring(self.id) .. ")"
-end
+--- A compute pipeline here is what it was made from: what GL has is a program per context, made when it is
+--- first dispatched and freed with the context that made it.
+function GLComputePipeline:destroy() end
 
 return GLComputePipeline

@@ -14,6 +14,11 @@ for index = 0, MAX_COLORS - 1 do
 	colors[index].depthSlice = wgpu.WGPU_DEPTH_SLICE_UNDEFINED
 	colors[index].storeOp = C.WGPUStoreOp_Store
 end
+-- The parts of them which change, so that a pass does not make a reference to each.
+local clearValues = {} ---@type table<number, ffi.cdata*>
+for index = 0, MAX_COLORS - 1 do clearValues[index] = colors[index].clearValue end
+local CLEAR, LOAD, STORE, DISCARD = C.WGPULoadOp_Clear, C.WGPULoadOp_Load, C.WGPUStoreOp_Store, C.WGPUStoreOp_Discard
+local WHOLE_SIZE = wgpu.WGPU_WHOLE_SIZE
 local depthAttachment = wgpu.new("WGPURenderPassDepthStencilAttachment")
 local passDescriptor = wgpu.new("WGPURenderPassDescriptor", { colorAttachments = colors })
 local bufferCopy = wgpu.new("WGPUTexelCopyBufferInfo")
@@ -144,11 +149,11 @@ function CommandEncoder:beginRendering(descriptor)
 		local into, op = colors[index - 1], attachment.op
 		into.view = view.handle
 		if op.type == "clear" then
-			local color, value = op.color, into.clearValue
-			into.loadOp = C.WGPULoadOp_Clear
+			local color, value = op.color, clearValues[index - 1]
+			into.loadOp = CLEAR
 			value.r, value.g, value.b, value.a = color.r, color.g, color.b, color.a
 		else
-			into.loadOp = C.WGPULoadOp_Load
+			into.loadOp = LOAD
 		end
 		size = view
 	end
@@ -159,9 +164,9 @@ function CommandEncoder:beginRendering(descriptor)
 		local view = depth.texture --[[@as hood-webgpu.TextureView]]
 		local op = depth.op
 		depthAttachment.view = view.handle
-		depthAttachment.depthLoadOp = op.type == "clear" and C.WGPULoadOp_Clear or C.WGPULoadOp_Load
+		depthAttachment.depthLoadOp = op.type == "clear" and CLEAR or LOAD
 		depthAttachment.depthClearValue = op.type == "clear" and op.depth or 0
-		depthAttachment.depthStoreOp = view.texture.isTransient and C.WGPUStoreOp_Discard or C.WGPUStoreOp_Store
+		depthAttachment.depthStoreOp = view.texture.isTransient and DISCARD or STORE
 		passDescriptor.depthStencilAttachment = depthAttachment
 		size = size or view
 	else
@@ -242,7 +247,7 @@ end
 ---@param buffer hood-webgpu.Buffer
 ---@param offset number?
 function CommandEncoder:setVertexBuffer(slot, buffer, offset)
-	C.wgpuRenderPassEncoderSetVertexBuffer(self:openPass(), slot, buffer.handle, offset or 0, wgpu.WGPU_WHOLE_SIZE)
+	C.wgpuRenderPassEncoderSetVertexBuffer(self:openPass(), slot, buffer.handle, offset or 0, WHOLE_SIZE)
 end
 
 ---@param buffer hood-webgpu.Buffer
@@ -250,7 +255,7 @@ end
 ---@param offset number?
 function CommandEncoder:setIndexBuffer(buffer, format, offset)
 	C.wgpuRenderPassEncoderSetIndexBuffer(self:openPass(), buffer.handle, convert.indexFormat[format], offset or 0,
-		wgpu.WGPU_WHOLE_SIZE)
+		WHOLE_SIZE)
 end
 
 ---@param vertexCount number
@@ -334,11 +339,14 @@ function CommandEncoder:writeTexture(texture, descriptor, data)
 	-- The rows of a buffer have to be further apart than most pictures have them.
 	local aligned = math.ceil(rowBytes / ROW_ALIGNMENT) * ROW_ALIGNMENT
 	local size = aligned * height * depth
-	local pixels = ffi.new("uint8_t[?]", size)
 	local from = ffi.cast("const uint8_t *", data) + (descriptor.offset or 0)
-	for slice = 0, depth - 1 do
-		for row = 0, height - 1 do
-			ffi.copy(pixels + (slice * height + row) * aligned, from + (slice * rowsPerImage + row) * stride, rowBytes)
+	local pixels = from
+	if stride ~= aligned or rowBytes ~= aligned or depth > 1 and rowsPerImage ~= height then
+		pixels = ffi.new("uint8_t[?]", size)
+		for slice = 0, depth - 1 do
+			for row = 0, height - 1 do
+				ffi.copy(pixels + (slice * height + row) * aligned, from + (slice * rowsPerImage + row) * stride, rowBytes)
+			end
 		end
 	end
 

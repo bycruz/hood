@@ -22,6 +22,8 @@ local VKBindGroupLayout = require("hood-vk.bind_group_layout")
 ---@field descriptorPools vk.ffi.DescriptorPool[] # And the ones before it, once it filled up
 ---@field descriptorSetPools table<vk.ffi.DescriptorSet, vk.ffi.DescriptorPool> # Which pool a set came from
 ---@field _renderPassCache table<string, vk.ffi.RenderPass> # Render passes by attachment signature
+---@field _memoryPools table<number, hood-vk.MemoryBlock[]> # See `hood-vk.memory`
+---@field _memoryProperties vk.ffi.PhysicalDeviceMemoryProperties?
 ---@field _framebufferCache table<string, { handle: vk.ffi.Framebuffer, serials: number[] }> # Framebuffers by render pass and images, and the textures of each
 ---@field _depth24plus number # The Vulkan format which "depth24plus" is on this device
 ---@field _compiled boolean? # Whether a pipeline was made since the driver's compiler was last let go
@@ -120,6 +122,7 @@ function VKDevice.new(adapter)
 	-- Keyed by what they were made from, so a frame that renders the same way reuses them.
 	device._renderPassCache = {}
 	device._framebufferCache = {}
+	device._memoryPools = {}
 
 	return device
 end

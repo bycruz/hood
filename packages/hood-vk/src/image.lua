@@ -183,19 +183,4 @@ function image.barrier(device, commandBuffer, scratch, texture, layout, srcStage
 	device.handle.v1_0.vkCmdPipelineBarrier(commandBuffer, srcStage, dstStage, 0, 0, nil, 0, nil, 1, scratch)
 end
 
---- Call `fn(arg, texture)` for every texture bound as a storage texture across the given bind
---- groups, which is the only place a dispatch states the images it writes.
----@param bindGroups table<number, hood-vk.BindGroup>
----@param fn fun(arg: any, texture: hood-vk.Texture)
----@param arg any
-function image.eachStorageTexture(bindGroups, fn, arg)
-	for _, bindGroup in pairs(bindGroups) do
-		for _, entry in ipairs(bindGroup.entries) do
-			if entry.type == "storageTexture" then
-				fn(arg, (entry.texture --[[@as hood-vk.TextureView]]).texture)
-			end
-		end
-	end
-end
-
 return image

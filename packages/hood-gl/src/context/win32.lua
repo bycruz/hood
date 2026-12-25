@@ -10,6 +10,8 @@ local kernel32 = require("winapi.kernel32")
 local wgl = require("winapi.wgl")
 local gdi = require("winapi.gdi")
 
+local current ---@type Win32Context? # The last one made current
+
 ---@class Win32Context
 ---@field display user32.HDC
 ---@field ctx wgl.HGLRC
@@ -160,7 +162,14 @@ function Win32Context.fromWindow(window, sharedCtx)
 	return setmetatable({ display = hdc, ctx = createContext(hdc, sharedCtx) }, Win32Context)
 end
 
+--- Makes it current unless it was the last one that was. A driver takes long to do or even to answer that, and
+--- it is asked for with every write. A program that makes a context of its own current has to submit after.
+function Win32Context:ensureCurrent()
+	if current ~= self then self:makeCurrent() end
+end
+
 function Win32Context:makeCurrent()
+	current = self
 	if not wgl.makeCurrent(self.display --[[@as winapi.wgl.ffi.HDC]], self.ctx) then
 		error("Failed to make OpenGL context current: " .. tostring(kernel32.getLastErrorMessage()))
 	end
@@ -176,6 +185,7 @@ function Win32Context:setSwapInterval(interval)
 end
 
 function Win32Context:destroy()
+	if current == self then current = nil end
 	wgl.deleteContext(self.ctx)
 
 	if self._hwnd then

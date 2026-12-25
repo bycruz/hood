@@ -13,6 +13,8 @@ local libc = ffi.C --[[@as hood-gl.Libc]]
 -- its threads still run, which crashes a program as it exits. This reference is never given back.
 libc.hood_gl_dlopen("libGL.so.1", 0x1)
 
+local current ---@type X11Context? # The last one made current
+
 --- @class X11Context
 --- @field display XDisplay
 --- @field window winit.Window
@@ -71,8 +73,15 @@ function X11Context.fromWindow(window, sharedCtx)
 	return X11Context.new(window.display, sharedCtx, window)
 end
 
+--- Makes it current unless it was the last one that was. A driver takes long to do or even to answer that, and
+--- it is asked for with every write. A program that makes a context of its own current has to submit after.
+function X11Context:ensureCurrent()
+	if current ~= self then self:makeCurrent() end
+end
+
 ---@return boolean # true on success, false on failure
 function X11Context:makeCurrent()
+	current = self
 	if self.window then
 		return glx.makeCurrent(self.display, self.window.id, self.ctx) ~= 0
 	end
@@ -94,6 +103,7 @@ function X11Context:setSwapInterval(interval)
 end
 
 function X11Context:destroy()
+	if current == self then current = nil end
 	glx.destroyContext(self.display, self.ctx)
 end
 

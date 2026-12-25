@@ -11,12 +11,12 @@ local VKTextureView = require("hood-vk.texture_view")
 --- A swapchain image has no memory of its own, and leaves with its swapchain.
 ---@param device hood-vk.Device
 ---@param handle vk.ffi.Image
----@param deviceMemory vk.ffi.DeviceMemory?
+---@param deviceMemory hood-vk.Memory?
 local function freeTexture(device, handle, deviceMemory)
 	device.handle:destroyImage(handle)
 
 	if deviceMemory ~= nil then
-		device.handle:freeMemory(deviceMemory)
+		memory.free(device, deviceMemory)
 	end
 end
 
@@ -27,7 +27,7 @@ local _serial = 0
 ---@class hood-vk.Texture: hood.Texture
 ---@field serial number? # Nothing for an image of a swapchain
 ---@field handle vk.ffi.Image
----@field memory vk.ffi.DeviceMemory?
+---@field memory hood-vk.Memory?
 ---@field format number
 ---@field width number?
 ---@field height number?
@@ -112,7 +112,7 @@ function VKTexture.new(device, descriptor)
 	local imageMemory = memory.allocate(device, requirements, vk.MemoryPropertyFlagBits.DEVICE_LOCAL,
 		isTransient and vk.MemoryPropertyFlagBits.LAZILY_ALLOCATED or 0, "image")
 
-	device.handle:bindImageMemory(handle, imageMemory, 0)
+	device.handle:bindImageMemory(handle, imageMemory.memory, imageMemory.offset)
 
 	_serial = _serial + 1
 

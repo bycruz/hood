@@ -2,6 +2,7 @@
 ---@field fromHeadless fun(sharedCtx: hood-gl.Context?): hood-gl.Context
 ---@field fromWindow fun(window: winit.Window, sharedCtx: hood-gl.Context?): hood-gl.Context
 ---@field makeCurrent fun(self: hood-gl.Context): boolean
+---@field ensureCurrent fun(self: hood-gl.Context)
 ---@field swapBuffers fun(self: hood-gl.Context)
 ---@field destroy fun(self: hood-gl.Context)
 local Context =
