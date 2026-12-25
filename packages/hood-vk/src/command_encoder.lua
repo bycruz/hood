@@ -4,6 +4,7 @@ local vk = require("vkapi") ---@cast vk vk & hood-vk.VkExtras
 local vkConversions = require("hood-vk.convert")
 
 local image = require("hood-vk.image")
+local layout = require("hood-core.layout")
 local pass = require("hood-vk.pass")
 local VKBuffer = require("hood-vk.buffer")
 local VKCommandBuffer = require("hood-vk.command_buffer")
@@ -16,6 +17,9 @@ local STAGING_MIN_SIZE = 256 * 1024
 ---@field device hood-vk.Device
 ---@field pendingDescriptor (hood.RenderPassDescriptor|hood-vk.ReusablePass)?
 ---@field pipeline hood-vk.Pipeline?
+---@field inComputePass boolean?
+---@field copied table<hood-vk.Buffer, boolean> # What was copied from or to since the last barrier
+---@field hasDispatched boolean? # In this pass
 ---@field computePipeline hood-vk.ComputePipeline?
 ---@field bindGroups table<number, hood-vk.BindGroup>
 ---@field _attachmentTextures hood-vk.Texture[] # The pass's attachments, in pass order, reused
@@ -24,7 +28,7 @@ local STAGING_MIN_SIZE = 256 * 1024
 ---@field _colorSpecs hood-vk.AttachmentSpec[] # The specs the pass is described by, reused
 ---@field _colorSpecCount number
 ---@field _depthSpec hood-vk.AttachmentSpec? # The depth spec, reused
----@field _handles vk.ffi.Image[] # The images a framebuffer is keyed by, reused
+---@field _handles number[] # What a framebuffer is keyed by, see `pass.attachmentKey`, reused
 ---@field _handleCount number
 ---@field _imageViews vk.ffi.ImageView[]? # One per attachment, grown to fit
 ---@field _imageViewCapacity number
@@ -34,6 +38,8 @@ local STAGING_MIN_SIZE = 256 * 1024
 ---@field _passColorCount number
 ---@field _passFormats number[]
 ---@field _passSampled boolean[]
+---@field _passBegins number[]
+---@field _passDepthBegin number?
 ---@field _passHasDepth boolean
 ---@field _passDepthFormat number?
 ---@field _passDepthSampled boolean?
@@ -80,9 +86,9 @@ local function _toComputeLayout(encoder, texture)
 		vk.ImageLayout.GENERAL, vk.PipelineStageFlagBits.COMPUTE_SHADER, vk.AccessFlags.SHADER_WRITE)
 end
 
-local function _toSampleableLayout(encoder, texture)
+local function _toRestingLayout(encoder, texture)
 	image.transition(encoder.device, encoder.buffer.handle, texture,
-		vk.ImageLayout.SHADER_READ_ONLY_OPTIMAL, vk.PipelineStageFlagBits.FRAGMENT_SHADER,
+		image.restingLayout(texture), vk.PipelineStageFlagBits.FRAGMENT_SHADER,
 		vk.AccessFlags.SHADER_READ)
 end
 
@@ -107,11 +113,14 @@ function VKCommandEncoder.new(device, reuseBuffer)
 		encoder.pipeline = nil
 		encoder.inRenderPass = false
 		encoder.computePipeline = nil
+		encoder.inComputePass = false
+		for index in pairs(encoder.bindGroups) do encoder.bindGroups[index] = nil end
 		encoder._swapchain = nil
 		encoder.sampleableDepth = nil
 		encoder.sampleableDepthLayers = nil
 		encoder.stagedWrites = false
 		encoder.readsOrdered = false
+		for buffer in pairs(encoder.copied) do encoder.copied[buffer] = nil end
 
 		-- Only compute passes consult bind groups, and only a pass that wrote an attachment
 		-- records one, so emptying them here costs nothing on the render-only path. They are
@@ -146,6 +155,7 @@ function VKCommandEncoder.new(device, reuseBuffer)
 		_passColorCount = 0,
 		_passFormats = {},
 		_passSampled = {},
+		_passBegins = {},
 		_passHasDepth = false,
 		_framebufferHandleCount = 0,
 		_framebufferHandles = {},
@@ -155,6 +165,7 @@ function VKCommandEncoder.new(device, reuseBuffer)
 		inRenderPass = false,
 		stagedWrites = false,
 		readsOrdered = false,
+		copied = {},
 		sampleableDepth = nil,
 		sampleableDepthLayers = nil,
 		_swapchain = nil,
@@ -229,9 +240,10 @@ end
 ---@param depthFormat number?
 ---@param depthSampled boolean?
 ---@param depthTransient boolean?
+---@param depthBegin number?
 ---@return boolean
 local function _samePass(encoder, colorCount, specs, formats, sampledFlags, hasDepth, depthFormat, depthSampled,
-	depthTransient)
+	depthTransient, depthBegin)
 	if encoder._renderPass == nil or encoder._passColorCount ~= colorCount then
 		return false
 	end
@@ -240,14 +252,16 @@ local function _samePass(encoder, colorCount, specs, formats, sampledFlags, hasD
 	end
 	if hasDepth and (encoder._passDepthFormat ~= depthFormat
 		or encoder._passDepthSampled ~= depthSampled
-		or encoder._passDepthTransient ~= depthTransient) then
+		or encoder._passDepthTransient ~= depthTransient
+		or encoder._passDepthBegin ~= depthBegin) then
 		return false
 	end
 
 	local same = true
+	local begins = encoder._passBegins
 	for i = 1, colorCount do
 		local spec = specs[i]
-		if formats[i] ~= spec.format or sampledFlags[i] ~= spec.sampled then
+		if formats[i] ~= spec.format or sampledFlags[i] ~= spec.sampled or begins[i] ~= spec.begin then
 			same = false
 		end
 	end
@@ -270,6 +284,10 @@ local function _writeClearValues(clearValues, colorAttachments, colorCount, dept
 			v[1] = c.g
 			v[2] = c.b
 			v[3] = c.a
+		else
+			-- For a texture with nothing to load.
+			local v = clearValues[i - 1].color.float32
+			v[0], v[1], v[2], v[3] = 0, 0, 0, 0
 		end
 	end
 
@@ -322,6 +340,7 @@ function VKCommandEncoder:_beginRenderPass(descriptor)
 		if isSwapchain then
 			self._swapchain = texture.swapchain
 		end
+		if (view.levelCount or 1) > 1 then error("hood: a view that is drawn to has one level, name it with levelCount") end
 		imageViews[i - 1] = view.handle
 
 		local spec = specs[i]
@@ -330,20 +349,24 @@ function VKCommandEncoder:_beginRenderPass(descriptor)
 			specs[i] = spec
 		end
 		spec.format = texture.format
-		spec.loadOp = att.op.type == "clear" and vk.AttachmentLoadOp.CLEAR or vk.AttachmentLoadOp.LOAD
+		-- There is nothing to load from a texture nothing was drawn to. It starts empty.
+		spec.loadOp = (att.op.type == "clear" or initialLayout == vk.ImageLayout.UNDEFINED) and vk.AttachmentLoadOp.CLEAR
+			or vk.AttachmentLoadOp.LOAD
 		spec.initialLayout = initialLayout
 		spec.finalLayout = finalLayout
 		spec.sampled = sampled
+		spec.begin = pass.beginning(spec)
 
 		-- A swapchain image is identified by its index, not its handle: the swapchain turns
 		-- them over.
-		handles[i] = isSwapchain and (texture.swapchainImageIdx or 0) or texture.handle
+		local level = view.baseMipLevel or 0
+		handles[i] = isSwapchain and (texture.swapchainImageIdx or 0) or pass.attachmentKey(view)
 
 		attachmentCount = attachmentCount + 1
 		attachmentTextures[attachmentCount] = texture
 		attachmentLayouts[attachmentCount] = finalLayout
 
-		width, height = texture.width, texture.height
+		width, height = math.max(1, bit.rshift(texture.width, level)), math.max(1, bit.rshift(texture.height, level))
 	end
 
 	-- The specs of attachments this frame does not have would otherwise be described again.
@@ -355,14 +378,14 @@ function VKCommandEncoder:_beginRenderPass(descriptor)
 	end
 	self._colorSpecCount = colorCount
 
-	local depthFormat, depthSampled, depthTransient
+	local depthFormat, depthSampled, depthTransient, depthBegin
 	if depthAttachment then
 		local view = depthAttachment.texture --[[@as hood-vk.TextureView]]
 		local texture = view.texture
 		local initialLayout, finalLayout = image.passLayouts(view, false, depthAttachment.op)
 
 		imageViews[totalAttachments - 1] = view.handle
-		handles[totalAttachments] = texture.handle
+		handles[totalAttachments] = pass.attachmentKey(view)
 
 		local spec = self._depthSpec
 		if spec == nil then
@@ -379,6 +402,7 @@ function VKCommandEncoder:_beginRenderPass(descriptor)
 		spec.sampled = depthSampled
 		depthTransient = texture.isTransient
 		spec.transient = depthTransient
+		depthBegin = pass.beginning(spec)
 
 		-- This one's writes are made visible after the pass; see endRendering.
 		if depthSampled then
@@ -393,7 +417,7 @@ function VKCommandEncoder:_beginRenderPass(descriptor)
 	end
 
 	local samePass = _samePass(self, colorCount, specs, formats, sampledFlags,
-		depthAttachment ~= nil, depthFormat, depthSampled, depthTransient)
+		depthAttachment ~= nil, depthFormat, depthSampled, depthTransient, depthBegin)
 
 	assert(width ~= nil)
 	assert(height ~= nil)
@@ -417,6 +441,7 @@ function VKCommandEncoder:_beginRenderPass(descriptor)
 		for i = 1, colorCount do
 			formats[i] = specs[i].format
 			sampledFlags[i] = specs[i].sampled
+			self._passBegins[i] = specs[i].begin
 		end
 		for i = colorCount + 1, self._passColorCount do
 			formats[i] = nil
@@ -427,6 +452,7 @@ function VKCommandEncoder:_beginRenderPass(descriptor)
 		self._passDepthFormat = depthFormat
 		self._passDepthSampled = depthSampled
 		self._passDepthTransient = depthTransient
+		self._passDepthBegin = depthBegin
 	end
 
 	local swapchain = self._swapchain
@@ -487,8 +513,8 @@ end
 ---
 --- A loop of its own, with no break, so it closes as a trace: the compare used to sit inside
 --- _framebufferFor and abort the recorder on the way out of it.
----@param cached vk.ffi.Image[]
----@param handles vk.ffi.Image[]
+---@param cached number[]
+---@param handles number[]
 ---@param count number
 ---@return boolean
 local function _sameHandles(cached, handles, count)
@@ -510,7 +536,7 @@ end
 --- case and the key string pass.framebuffer would build is not made at all.
 ---@param renderPass vk.ffi.RenderPass
 ---@param imageViews vk.ffi.ImageView[]
----@param handles vk.ffi.Image[]
+---@param handles number[]
 ---@param count number
 ---@param width number
 ---@param height number
@@ -650,6 +676,9 @@ function VKCommandEncoder:claimTexture(texture)
 		vk.AccessFlags.SHADER_READ)
 end
 
+---@type table<number, hood-vk.BindGroup>
+local _replaced = {}
+
 ---@param index number
 ---@param bindGroup hood-vk.BindGroup
 ---@param self hood-vk.CommandEncoder
@@ -663,6 +692,12 @@ function VKCommandEncoder:setBindGroup(index, bindGroup)
 		layout = self.computePipeline.layout
 		-- Only a compute pass moves the images it binds, and what it bound is what it moves
 		-- back afterwards: a frame drawing with a group does not keep it.
+		local last = self.bindGroups[index]
+		if self.inComputePass and last and last ~= bindGroup then
+			_replaced[1] = last
+			image.eachStorageTexture(_replaced, _toRestingLayout, self)
+			_replaced[1] = nil
+		end
 		self.bindGroups[index] = bindGroup
 	else
 		error("No pipeline set")
@@ -675,18 +710,20 @@ end
 
 --- End the open render pass.
 ---
---- A pass only starts when a pipeline is bound, so an end without one means the frame never
---- began a pass. Drivers do not validate that: they execute a command buffer whose pass never
---- started, which is a segfault rather than an error.
+--- A pass only starts when a pipeline is bound. One that draws nothing starts here, for what it clears.
+--- An end without a beginning is an error, which drivers do not say: they crash.
 ---@param self hood-vk.CommandEncoder
 function VKCommandEncoder:endRendering()
+	if self.pendingDescriptor then
+		self:_beginRenderPass(self.pendingDescriptor)
+		self.pendingDescriptor = nil
+	end
 	if not self.inRenderPass then
-		error("hood: endRendering was called with no open render pass; a pass is "
-			.. "started by setPipeline, so bind the pipeline before drawing, even "
-			.. "for a frame with nothing in it")
+		error("hood: endRendering was called with no open render pass")
 	end
 
 	self.inRenderPass = false
+	self.readsOrdered = false
 	self.device.handle:cmdEndRenderPass(self.buffer.handle)
 
 	-- Make a sampled depth attachment's writes visible. The pass cannot record this itself:
@@ -730,7 +767,9 @@ local _stagedReadMask = assert(tonumber(bit.bor(
 	vk.AccessFlags.VERTEX_ATTRIBUTE_READ,
 	vk.AccessFlags.UNIFORM_READ,
 	vk.AccessFlags.SHADER_READ,
-	vk.AccessFlags.INDIRECT_COMMAND_READ)))
+	vk.AccessFlags.INDIRECT_COMMAND_READ,
+	vk.AccessFlags.TRANSFER_READ,
+	vk.AccessFlags.TRANSFER_WRITE)))
 
 --- Make staged uploads visible to the commands that read them.
 ---
@@ -745,6 +784,7 @@ function VKCommandEncoder:_flushStagedWrites()
 		return
 	end
 	self.stagedWrites = false
+	for buffer in pairs(self.copied) do self.copied[buffer] = nil end
 
 	local barrier = self.memoryBarrier[0]
 	barrier.srcAccessMask = vk.AccessFlags.TRANSFER_WRITE
@@ -753,6 +793,35 @@ function VKCommandEncoder:_flushStagedWrites()
 	-- Only legal outside a render pass, where the stage masks may name any stage.
 	self.device.handle:cmdPipelineBarrier(self.buffer.handle, vk.PipelineStageFlagBits.TRANSFER,
 		vk.PipelineStageFlagBits.ALL_COMMANDS, 0, nil, 1, self.memoryBarrier)
+end
+
+--- Makes copies wait for whatever still reads the buffers they write to.
+---
+--- That is a submission before this one, the frame in flight that drew with it, or a pass of this command
+--- buffer: a GPU that draws in tiles reads vertices long after the pass was recorded. One execution dependency
+--- orders all of it until the next pass. No memory barrier is needed: a read leaves nothing to make visible.
+---@private
+---@param self hood-vk.CommandEncoder
+function VKCommandEncoder:_orderReads()
+	if self.readsOrdered then return end
+	self.readsOrdered = true
+	self.device.handle.v1_0.vkCmdPipelineBarrier(self.buffer.handle,
+		bit.bor(vk.PipelineStageFlagBits.DRAW_INDIRECT, vk.PipelineStageFlagBits.VERTEX_INPUT,
+			vk.PipelineStageFlagBits.VERTEX_SHADER, vk.PipelineStageFlagBits.FRAGMENT_SHADER,
+			vk.PipelineStageFlagBits.COMPUTE_SHADER),
+		vk.PipelineStageFlagBits.TRANSFER, 0, 0, nil, 0, nil, 0, nil)
+end
+
+--- Makes the copies after this one see what the ones before it wrote, for a buffer that is in both.
+---@private
+---@param self hood-vk.CommandEncoder
+function VKCommandEncoder:_orderCopies()
+	local barrier = self.memoryBarrier[0]
+	barrier.srcAccessMask = vk.AccessFlags.TRANSFER_WRITE
+	barrier.dstAccessMask = bit.bor(vk.AccessFlags.TRANSFER_READ, vk.AccessFlags.TRANSFER_WRITE)
+	self.device.handle:cmdPipelineBarrier(self.buffer.handle, vk.PipelineStageFlagBits.TRANSFER,
+		vk.PipelineStageFlagBits.TRANSFER, 0, nil, 1, self.memoryBarrier)
+	for buffer in pairs(self.copied) do self.copied[buffer] = nil end
 end
 
 --- Orders what compute shaders do to buffers with everything around them, as WebGPU does by itself:
@@ -832,19 +901,9 @@ function VKCommandEncoder:writeBuffer(buffer, size, data, offset, dataSize)
 		return
 	end
 
-	-- A buffer that already holds data may still be read by a submission before this one -- the
-	-- frame in flight that drew with it -- and a copy has no dependency on that read: a
-	-- write-after-read hazard. Previously submitted work is in the first scope of a barrier, so
-	-- one execution dependency per command buffer, from every stage that reads a buffer to the
-	-- copies, orders them all. No memory barrier is needed: a read leaves nothing to make visible.
-	if not self.readsOrdered then
-		self.readsOrdered = true
-		self.device.handle.v1_0.vkCmdPipelineBarrier(self.buffer.handle,
-			bit.bor(vk.PipelineStageFlagBits.DRAW_INDIRECT, vk.PipelineStageFlagBits.VERTEX_INPUT,
-				vk.PipelineStageFlagBits.VERTEX_SHADER, vk.PipelineStageFlagBits.FRAGMENT_SHADER,
-				vk.PipelineStageFlagBits.COMPUTE_SHADER),
-			vk.PipelineStageFlagBits.TRANSFER, 0, 0, nil, 0, nil, 0, nil)
-	end
+	self:_orderReads()
+	if self.copied[buffer] then self:_orderCopies() end
+	self.copied[buffer] = true
 
 	local staging = self:_staging(size)
 	local stagingOffset = staging.staging.offset
@@ -881,7 +940,7 @@ function VKCommandEncoder:drawIndexedIndirect(buffer, offset, drawCount, stride)
 end
 
 --- Copy bytes between two buffers on the GPU. The source needs COPY_SRC and the destination
---- COPY_DST. Vulkan only: it would need glCopyNamedBufferSubData on the OpenGL backend.
+--- COPY_DST.
 ---@param source hood-vk.Buffer
 ---@param destination hood-vk.Buffer
 ---@param size number
@@ -903,6 +962,9 @@ function VKCommandEncoder:copyBuffer(source, destination, size, sourceOffset, de
 	region.dstOffset = destinationOffset
 	region.size = size
 
+	self:_orderReads()
+	if self.copied[source] or self.copied[destination] then self:_orderCopies() end
+	self.copied[source], self.copied[destination] = true, true
 	self.device.handle:cmdCopyBuffer(self.buffer.handle, source.handle, destination.handle, 1, self.bufferCopy)
 	self.stagedWrites = true
 end
@@ -915,12 +977,15 @@ function VKCommandEncoder:writeTexture(texture, descriptor, data)
 	local width = descriptor.width
 	local height = descriptor.height
 	local depth = descriptor.depth or 1
-	local dataSize = (descriptor.bytesPerRow or (width * 4)) * height * depth
+	local stride, rowTexels, texel = layout.rows(texture.textureFormat, width, descriptor.bytesPerRow, descriptor.rowLength)
+	-- As much as is read: the last row has nothing after it.
+	local rows = (descriptor.rowsPerImage or height) * (depth - 1) + height
+	local dataSize = stride * (rows - 1) + width * texel
 
 	local staging = self:_staging(dataSize)
 	local stagingOffset = staging.staging.offset
 
-	ffi.copy(staging:mappedPointer(stagingOffset), data + (descriptor.offset or 0), dataSize)
+	ffi.copy(staging:mappedPointer(stagingOffset), ffi.cast("const uint8_t *", data) + (descriptor.offset or 0), dataSize)
 	-- Rounded up to 4: a vkCmdCopyBufferToImage source offset must be a multiple of 4.
 	staging.staging.offset = stagingOffset + math.ceil(dataSize / 4) * 4
 
@@ -933,11 +998,7 @@ function VKCommandEncoder:writeTexture(texture, descriptor, data)
 	-- Points at this upload's slice of staging, not the start of it.
 	local region = _reusableImageCopy
 	region[0].bufferOffset = stagingOffset
-	-- A row length is counted in texels, and a texel is not four bytes for a picture of coverage:
-	-- what one is named in is asked for where the caller knows the format, and four byte texels
-	-- are what a caller that only gives a stride is copying.
-	region[0].bufferRowLength = descriptor.rowLength
-		or (descriptor.bytesPerRow and (descriptor.bytesPerRow / 4)) or 0
+	region[0].bufferRowLength = rowTexels
 	region[0].bufferImageHeight = descriptor.rowsPerImage or 0
 	region[0].imageSubresource.aspectMask = vk.ImageAspectFlagBits.COLOR
 	region[0].imageSubresource.mipLevel = mip
@@ -974,7 +1035,8 @@ function VKCommandEncoder:copyTextureToBuffer(source, destination, copySize)
 
 	local region = _reusableImageCopy
 	region[0].bufferOffset = destination.offset or 0
-	region[0].bufferRowLength = destination.bytesPerRow and (destination.bytesPerRow / 4) or 0
+	local _, rowTexels = layout.rows(texture.textureFormat, copySize.width, destination.bytesPerRow)
+	region[0].bufferRowLength = rowTexels
 	region[0].bufferImageHeight = destination.rowsPerImage or 0
 	region[0].imageSubresource.aspectMask = vk.ImageAspectFlagBits.COLOR
 	region[0].imageSubresource.mipLevel = mipLevel
@@ -1002,8 +1064,7 @@ function VKCommandEncoder:beginComputePass(descriptor)
 	self:_flushStagedWrites()
 	self:_orderCompute(vk.PipelineStageFlagBits.ALL_COMMANDS, vk.PipelineStageFlagBits.ALL_COMMANDS)
 
-	-- A descriptor names one layout for the whole view, and a storage image needs GENERAL.
-	image.eachStorageTexture(self.bindGroups, _toComputeLayout, self)
+	self.inComputePass, self.hasDispatched = true, false
 end
 
 ---@param pipeline hood-vk.ComputePipeline
@@ -1019,6 +1080,15 @@ end
 ---@param y number
 ---@param z number
 function VKCommandEncoder:dispatchWorkgroups(x, y, z)
+	-- What one dispatch wrote the next one reads.
+	if self.hasDispatched then
+		self:_orderCompute(vk.PipelineStageFlagBits.COMPUTE_SHADER, vk.PipelineStageFlagBits.ALL_COMMANDS)
+	end
+	self.hasDispatched = true
+
+	-- A descriptor names one layout for the whole view, and a storage image needs GENERAL. Groups may be
+	-- bound before the pass or in it, so this is where all of them are known.
+	image.eachStorageTexture(self.bindGroups, _toComputeLayout, self)
 	self.device.handle:cmdDispatch(self.buffer.handle, x, y, z)
 end
 
@@ -1027,7 +1097,10 @@ function VKCommandEncoder:endComputePass()
 	self:_orderCompute(vk.PipelineStageFlagBits.COMPUTE_SHADER, vk.PipelineStageFlagBits.ALL_COMMANDS)
 
 	-- Back to the layout a render pass samples from, so the same texture can be drawn with.
-	image.eachStorageTexture(self.bindGroups, _toSampleableLayout, self)
+	image.eachStorageTexture(self.bindGroups, _toRestingLayout, self)
+	for index in pairs(self.bindGroups) do self.bindGroups[index] = nil end
+	self.inComputePass = false
+	self.readsOrdered = false
 end
 
 function VKCommandEncoder:finish()

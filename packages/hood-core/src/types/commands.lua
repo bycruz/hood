@@ -47,7 +47,6 @@
 ---@field drawIndexed fun(self: hood.CommandEncoder, indexCount: number, instanceCount: number, firstIndex: number?, baseVertex: number?, firstInstance: number?)
 ---@field drawIndexedIndirect fun(self: hood.CommandEncoder, buffer: hood.Buffer, offset: number, drawCount: number, stride: number)
 ---@field writeBuffer fun(self: hood.CommandEncoder, buffer: hood.Buffer, size: number, data: ffi.cdata*, offset: number?, dataSize: number?)
---- Vulkan only: the OpenGL backend has no glCopyNamedBufferSubData in glapi yet.
 ---@field copyBuffer fun(self: hood.CommandEncoder, source: hood.Buffer, destination: hood.Buffer, size: number, sourceOffset: number?, destinationOffset: number?)
 ---@field writeTexture fun(self: hood.CommandEncoder, texture: hood.Texture, descriptor: hood.TextureWriteDescriptor, data: ffi.cdata*)
 ---@field copyTextureToBuffer fun(self: hood.CommandEncoder, source: hood.ImageCopyTexture, destination: hood.ImageCopyBuffer, copySize: hood.Extent3D)

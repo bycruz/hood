@@ -5,7 +5,7 @@
 ---@field createBuffer fun(self: hood.Device, descriptor: hood.BufferDescriptor): hood.Buffer
 ---@field createCommandEncoder fun(self: hood.Device): hood.CommandEncoder
 ---@field createBindGroup fun(self: hood.Device, entries: hood.BindGroupDescriptor): hood.BindGroup
----@field createBindGroupLayout fun(self: hood.Device, entries: hood.BindingLayout[]): hood.BindGroupLayout
+---@field createBindGroupLayout fun(self: hood.Device, entries: hood.BindingLayout[] | hood.ShaderSource): hood.BindGroupLayout
 ---@field createSampler fun(self: hood.Device, descriptor: hood.SamplerDescriptor): hood.Sampler
 ---@field createTexture fun(self: hood.Device, descriptor: hood.TextureDescriptor): hood.Texture
 ---@field createTextureView fun(self: hood.Device, descriptor: hood.TextureViewDescriptor): hood.TextureView

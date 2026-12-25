@@ -48,7 +48,7 @@ function TextureView.new(texture, descriptor)
 		dimension = convert.name(convert.viewDimension, dimension, "texture view dimension"),
 		aspect = convert.name(convert.textureAspect, descriptor.aspect or "all", "texture aspect"),
 		baseMipLevel = mip,
-		mipLevelCount = descriptor.levelCount or 1,
+		mipLevelCount = descriptor.levelCount or texture.levels - mip,
 		baseArrayLayer = first,
 		arrayLayerCount = layers,
 	})), mip)

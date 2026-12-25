@@ -19,17 +19,6 @@ convert.textureFormat = {
 	["depth32float"] = C.WGPUTextureFormat_Depth32Float,
 }
 
---- Bytes a texel takes, for the formats that can be written to and read back.
----@type table<hood.TextureFormat, number>
-convert.texelSize = {
-	["rgba8unorm"] = 4,
-	["rgba8unorm-srgb"] = 4,
-	["rgba8uint"] = 4,
-	["r8unorm"] = 1,
-	["bgra8unorm"] = 4,
-	["bgra8unorm-srgb"] = 4,
-}
-
 convert.textureUsage = {
 	["COPY_SRC"] = wgpu.WGPUTextureUsage_CopySrc,
 	["COPY_DST"] = wgpu.WGPUTextureUsage_CopyDst,

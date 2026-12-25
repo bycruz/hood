@@ -19,7 +19,7 @@ VKSampler.__index = VKSampler
 function VKSampler.new(device, desc)
 	local handle = device.handle:createSampler({
 		magFilter = vkConvert.filterMode[desc.magFilter], minFilter = vkConvert.filterMode[desc.minFilter],
-		mipmapMode = vk.SamplerMipmapMode.LINEAR,
+		mipmapMode = desc.mipmapFilter == "linear" and vk.SamplerMipmapMode.LINEAR or vk.SamplerMipmapMode.NEAREST,
 		addressModeU = vkConvert.addressMode[desc.addressModeU],
 		addressModeV = vkConvert.addressMode[desc.addressModeV],
 		addressModeW = vkConvert.addressMode[desc.addressModeW],

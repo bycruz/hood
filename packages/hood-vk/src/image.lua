@@ -112,7 +112,12 @@ function image.restingLayout(texture)
 		return vk.ImageLayout.DEPTH_STENCIL_ATTACHMENT_OPTIMAL
 	end
 
-	return vk.ImageLayout.COLOR_ATTACHMENT_OPTIMAL
+	if bit.band(texture.usage, vk.ImageUsageFlagBits.COLOR_ATTACHMENT) ~= 0 then
+		return vk.ImageLayout.COLOR_ATTACHMENT_OPTIMAL
+	end
+
+	-- A texture that is only written to or copied.
+	return vk.ImageLayout.GENERAL
 end
 
 --- The layouts a render pass leaves its attachments in. A pass that loads an attachment has to
@@ -126,15 +131,12 @@ function image.passLayouts(view, isSwapchain, op)
 	local texture = view.texture
 
 	if isSwapchain then
-		return vk.ImageLayout.UNDEFINED, vk.ImageLayout.PRESENT_SRC_KHR
+		-- A pass that loads goes on after another one of this frame, which left it like this.
+		return op.type == "clear" and vk.ImageLayout.UNDEFINED or vk.ImageLayout.PRESENT_SRC_KHR,
+			vk.ImageLayout.PRESENT_SRC_KHR
 	end
 
 	local finalLayout = image.restingLayout(texture)
-
-	if not texture.isDepth then
-		-- A colour attachment is written from scratch: its contents do not survive a pass.
-		return vk.ImageLayout.UNDEFINED, finalLayout
-	end
 
 	local current = image.currentLayout(texture)
 	local initial = vk.ImageLayout.UNDEFINED

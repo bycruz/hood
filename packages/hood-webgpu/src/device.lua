@@ -62,13 +62,10 @@ function Device.new(adapter)
 end
 
 --- Compile a shader. What is wrong with it is reported like every other error, with its line.
----@param module hood.ShaderModule
+---@param code string
 ---@return ffi.cdata*
-function Device:createShaderModule(module)
-	if module.type ~= "wgsl" then
-		error("Only WGSL shaders are supported in the WebGPU backend.", 3)
-	end
-	local source = wgpu.new("WGPUShaderSourceWGSL", { code = module.source })
+function Device:createShaderModule(code)
+	local source = wgpu.new("WGPUShaderSourceWGSL", { code = code })
 	return C.wgpuDeviceCreateShaderModule(self.handle,
 		wgpu.new("WGPUShaderModuleDescriptor", { nextInChain = source.chain }))
 end

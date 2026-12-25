@@ -96,7 +96,7 @@
 ---@field usages hood.TextureUsage[]?
 ---@field aspect hood.TextureAspect?
 ---@field baseMipLevel number?
----@field levelCount number?
+---@field levelCount number? # All that are left after `baseMipLevel`; a view that is drawn to has one
 ---@field baseArrayLayer number?
 ---@field layerCount number?
 

@@ -22,7 +22,7 @@ local VKBindGroupLayout = require("hood-vk.bind_group_layout")
 ---@field descriptorPools vk.ffi.DescriptorPool[] # And the ones before it, once it filled up
 ---@field descriptorSetPools table<vk.ffi.DescriptorSet, vk.ffi.DescriptorPool> # Which pool a set came from
 ---@field _renderPassCache table<string, vk.ffi.RenderPass> # Render passes by attachment signature
----@field _framebufferCache table<string, vk.ffi.Framebuffer> # Framebuffers by render pass and images
+---@field _framebufferCache table<string, { handle: vk.ffi.Framebuffer, serials: number[] }> # Framebuffers by render pass and images, and the textures of each
 ---@field _depth24plus number # The Vulkan format which "depth24plus" is on this device
 ---@field _compiled boolean? # Whether a pipeline was made since the driver's compiler was last let go
 ---@field _commandPool vk.ffi.CommandPool? # Made when the first command buffer is, one per device
@@ -92,6 +92,10 @@ function VKDevice.new(adapter)
 	end
 	if supported.drawIndirectFirstInstance ~= 0 then
 		enabledFeatures.drawIndirectFirstInstance = true
+	end
+	-- Without it every colour target blends and masks like the first.
+	if supported.independentBlend ~= 0 then
+		enabledFeatures.independentBlend = true
 	end
 	if supported.samplerAnisotropy ~= 0 then
 		enabledFeatures.samplerAnisotropy = true

@@ -587,23 +587,14 @@ end)
 
 -- ─── Render pass state ───────────────────────────────────────────────────────
 
--- A pass is only started when a pipeline is bound, because that is when the
--- render pass and framebuffer are known. Ending one that never started produced a
--- command buffer the driver executed into a segfault, so the mismatch is caught
--- here instead.
+-- Ending a pass that never started produced a command buffer the driver executed into
+-- a segfault, so the mismatch is caught here instead.
 
 test.it("render pass: endRendering with no pass open is reported", function()
 	local enc = ctx.device:createCommandEncoder()
-	enc:beginRendering({
-		colorAttachments = { {
-			op = { type = "clear", color = { r = 0, g = 0, b = 0, a = 1 } },
-			texture = ctx._tex:createView({}),
-		} },
-	})
 
 	test.errors(function() enc:endRendering() end,
-		"hood: endRendering was called with no open render pass; a pass is started by "
-			.. "setPipeline, so bind the pipeline before drawing, even for a frame with nothing in it")
+		"hood: endRendering was called with no open render pass")
 end)
 
 test.it("render pass: finish with a pass still open is reported", function()

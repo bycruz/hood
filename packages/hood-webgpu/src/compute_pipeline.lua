@@ -1,6 +1,8 @@
 local ffi = require("ffi")
 local wgpu = require("webgpu")
 
+local coreShader = require("hood-core.shader")
+
 local C = ffi.C
 
 ---@class hood-webgpu.ComputePipeline: hood.ComputePipeline
@@ -15,9 +17,10 @@ ComputePipeline.__index = ComputePipeline
 ---@param descriptor hood.ComputePipelineDescriptor
 ---@return hood-webgpu.ComputePipeline
 function ComputePipeline.new(device, descriptor)
-	local module = device:createShaderModule(descriptor.module)
+	local source = coreShader.source(descriptor.module, "compute", "wgsl")
+	local module = device:createShaderModule(source)
 	local program = descriptor.layout --[[@as hood-webgpu.BindGroupLayout]]
-	local layout = program:resolve({ descriptor.module.source })
+	local layout = program:resolve({ source })
 
 	local info = wgpu.new("WGPUComputePipelineDescriptor", { layout = layout.pipelineLayout })
 	info.compute.module = module

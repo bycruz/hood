@@ -11,18 +11,19 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-24.04
-          - os: ubuntu-24.04-arm
-          - os: ubuntu-24.04-arm
-            android: true
-          - os: windows-latest
-          - os: windows-11-arm
-          - os: macos-15
-          - os: macos-15-intel
+          # The backends are the ones that have to draw there. The tests skip any other.
+          - { os: ubuntu-24.04, backends: "vulkan,opengl,webgpu" }
+          - { os: ubuntu-24.04-arm, backends: "vulkan,opengl,webgpu" }
+          - { os: ubuntu-24.04-arm, backends: "vulkan,opengl", android: true }
+          - { os: windows-latest, backends: "vulkan,opengl,webgpu" }
+          - { os: windows-11-arm, backends: "vulkan,webgpu" }
+          - { os: macos-15, backends: "vulkan,webgpu" }
+          - { os: macos-15-intel, backends: "vulkan,webgpu" }
 
     runs-on: ${{ matrix.os }}
 
     env:
+      HOOD_BACKENDS: ${{ matrix.backends }}
       GLSLANG_VERSION: "16.6.0"
       # The Vulkan loader of Windows, and software drivers for it: Mesa's, which has OpenGL too but no build for
       # ARM64, and there the SwiftShader which Electron brings along with a loader of its own.
@@ -89,6 +90,13 @@ jobs:
           New-Item HKLM:\SOFTWARE\Khronos\Vulkan\Drivers -Force | Out-Null
           New-ItemProperty HKLM:\SOFTWARE\Khronos\Vulkan\Drivers -Name $driver -PropertyType DWord -Value 0 -Force
 
+      # WebGPU runs in a browser. The other runners have Chrome or Edge.
+      - name: Install a browser (Linux on ARM64)
+        if: matrix.os == 'ubuntu-24.04-arm' && !matrix.android
+        run: |
+          npx --yes playwright@1.61.1 install --with-deps chromium
+          echo "CHROME=$(ls ~/.cache/ms-playwright/chromium-*/chrome-linux*/chrome | head -1)" >> "$GITHUB_ENV"
+
       - name: Build shaders
         if: "!matrix.android"
         env:
@@ -134,7 +142,7 @@ jobs:
 
           docker load -i /tmp/termux-android.tar
 
-          docker run --rm --privileged --platform linux/arm64 \
+          docker run --rm --privileged --platform linux/arm64 -e HOOD_BACKENDS \
             -v ${{ github.workspace }}:/workspace \
             -w /workspace \
             termux-android:latest \

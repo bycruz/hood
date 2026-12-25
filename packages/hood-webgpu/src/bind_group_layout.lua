@@ -3,6 +3,7 @@ local wgpu = require("webgpu")
 
 local convert = require("hood-webgpu.convert")
 local wgsl = require("hood-webgpu.wgsl")
+local coreShader = require("hood-core.shader")
 
 local C = ffi.C
 
@@ -20,9 +21,10 @@ BindGroupLayout.__index = BindGroupLayout
 ---@field pipelineLayout ffi.cdata*
 
 ---@param device hood-webgpu.Device
----@param entries hood.BindingLayout[]
+---@param given hood.BindingLayout[] | hood.ShaderSource
 ---@return hood-webgpu.BindGroupLayout
-function BindGroupLayout.new(device, entries)
+function BindGroupLayout.new(device, given)
+	local entries = coreShader.bindings(given)
 	return setmetatable({ device = device, entries = entries, resolved = {} }, BindGroupLayout)
 end
 

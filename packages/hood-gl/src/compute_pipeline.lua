@@ -2,9 +2,10 @@ local gl = require("glapi") ---@cast gl gl & hood-gl.GlConstants
 local ffi = require("ffi")
 
 local GLProgram = require("hood-gl.program")
+local coreShader = require("hood-core.shader")
 
 ---@class hood-gl.ComputePipeline
----@field module hood.ShaderModule
+---@field source string
 ---@field compute hood-gl.RawComputePipeline?
 local GLComputePipeline = {}
 GLComputePipeline.__index = GLComputePipeline
@@ -12,11 +13,7 @@ GLComputePipeline.__index = GLComputePipeline
 ---@param device hood-gl.Device
 ---@param descriptor hood.ComputePipelineDescriptor
 function GLComputePipeline.new(device, descriptor)
-	if descriptor.module.type ~= "glsl" then
-		error("Only GLSL shaders are supported in the OpenGL backend.")
-	end
-
-	return setmetatable({ module = descriptor.module }, GLComputePipeline)
+	return setmetatable({ source = coreShader.source(descriptor.module, "compute", "glsl") }, GLComputePipeline)
 end
 
 ---@class hood-gl.RawComputePipeline
@@ -35,7 +32,7 @@ function GLComputePipeline:genForCurrentContext()
 	local pipeline = gl.genProgramPipelines(1)[1]
 
 	-- todo: destroy when pipeline is destroyed
-	local program = GLProgram.new(gl.ShaderType.Compute, self.module.source)
+	local program = GLProgram.new(gl.ShaderType.Compute, self.source)
 	gl.useProgramStages(pipeline, gl.COMPUTE_SHADER_BIT, program.id)
 
 	return GLRawComputePipeline.new(pipeline)

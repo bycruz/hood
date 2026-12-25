@@ -15,7 +15,7 @@ Based upon the WebGPU and Vulkan specifications.
 
 | Backend     | Windows | Linux | macOS | Web | Shaders |
 | ----------- | ------- | ----- | ----- | --- | ------- |
-| OpenGL 4.3+ | ✅      | ✅    | ❌    | ❌  | GLSL    |
+| OpenGL 4.5+ | ✅      | ✅    | ❌    | ❌  | GLSL    |
 | Vulkan      | ✅      | ✅    | 🌋    | ❌  | SPIR-V  |
 | WebGPU      | ❌      | ❌    | ❌    | ✅  | WGSL    |
 
@@ -41,7 +41,24 @@ Accepted options are `"gl"` and `"vk"`. A build for the web has `"webgpu"` witho
 }
 ```
 
-In all backends `y` points up in the positions a vertex shader returns, and the first row of a texture is its top.
+All backends draw the same: `y` points up in the positions a vertex shader returns, their `z` goes from 0 to 1, and the
+first row of a texture is its top. The [tests](./packages/hood-tests/src/scenes.lua) compare what comes out of them.
+
+## Shaders
+
+A shader is source in the language of the backend, or a shader of [lusl](https://github.com/bycruz/lusl), which is one
+for all of them. hood asks it for what the backend takes, and for the layout of its bindings.
+
+```lua
+local layout = device:createBindGroupLayout(shader)
+local pipeline = device:createPipeline({
+	layout = layout,
+	vertex = { module = shader, buffers = { vertexLayout } },
+	fragment = { module = shader, targets = { { format = "rgba8unorm" } } },
+})
+```
+
+Anything else with the methods of a [`hood.ShaderSource`](./packages/hood-core/src/types/pipeline.lua) works, too.
 
 ## Example
 

@@ -1,4 +1,7 @@
+local ffi = require("ffi")
+
 local gl = require("glapi") ---@cast gl gl & hood-gl.GlConstants
+local layout = require("hood-core.layout")
 local glConversions = require("hood-gl.convert")
 local GLTextureView = require("hood-gl.texture_view")
 
@@ -8,6 +11,7 @@ local GLTextureView = require("hood-gl.texture_view")
 ---@field context hood-gl.Context? # only present if id is nil
 ---@field descriptor hood.TextureDescriptor
 ---@field format hood.TextureFormat
+---@field destroyed boolean?
 local GLTexture = {}
 GLTexture.__index = GLTexture
 
@@ -58,17 +62,17 @@ function GLTexture:writeData(desc, data)
 	local format = assert(glConversions.textureFormat[self.descriptor.format], "Unsupported texture format")
 	local type = assert(glConversions.textureType[self.descriptor.format], "Unsupported texture format")
 
-	data = data + (desc.offset or 0)
-	local bytesPerRow = desc.bytesPerRow
+	data = ffi.cast("const uint8_t *", data) + (desc.offset or 0)
 	local rowsPerImage = desc.rowsPerImage
 
 	local width = desc.width or extents.width
 	local height = desc.height or extents.height
 	local depth = desc.depth or extents.depth
+	local _, rowTexels = layout.rows(self.descriptor.format, width, desc.bytesPerRow, desc.rowLength)
 
 	gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1)
 	gl.pixelStorei(gl.UNPACK_IMAGE_HEIGHT, rowsPerImage or 0)
-	gl.pixelStorei(gl.UNPACK_ROW_LENGTH, bytesPerRow and (bytesPerRow / 4) or 0)
+	gl.pixelStorei(gl.UNPACK_ROW_LENGTH, rowTexels)
 
 	if extents.dim == "1d" then
 		if extents.count then
@@ -104,6 +108,7 @@ end
 function GLTexture:destroy()
 	-- A backbuffer has no name of its own: the window's context owns it.
 	if self.id then
+		self.destroyed = true
 		gl.deleteTextures({ self.id })
 	end
 end

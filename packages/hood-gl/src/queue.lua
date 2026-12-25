@@ -1,5 +1,4 @@
 local gl = require("glapi") ---@cast gl gl & hood-gl.GlConstants
-local GLCommandEncoder = require("hood-gl.command_encoder")
 
 ---@class hood-gl.Queue
 ---@field ctx hood-gl.Context # The headless GL context (resource ops, compute)
@@ -44,9 +43,9 @@ end
 ---@param offset number?
 ---@param self hood-gl.Queue
 function GLQueue:writeBuffer(buffer, size, data, offset)
-	local cmd = GLCommandEncoder.new()
-	cmd:writeBuffer(buffer, size, data, offset)
-	self:submit(cmd:finish())
+	buffer:assertWriteFits(size, offset, data)
+	self.ctx:makeCurrent()
+	buffer:setSlice(size, data, offset)
 end
 
 --- Helper method to write data to a texture
@@ -54,9 +53,8 @@ end
 ---@param descriptor hood.TextureWriteDescriptor
 ---@param data ffi.cdata*
 function GLQueue:writeTexture(texture, descriptor, data)
-	local cmd = GLCommandEncoder.new()
-	cmd:writeTexture(texture, descriptor, data)
-	self:submit(cmd:finish())
+	self.ctx:makeCurrent()
+	texture:writeData(descriptor, data)
 end
 
 return GLQueue

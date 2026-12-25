@@ -16,7 +16,7 @@ function GLSampler.new(desc)
 	gl.samplerParameteri(id, gl.TEXTURE_WRAP_T, glConversions.addressMode[desc.addressModeV])
 	gl.samplerParameteri(id, gl.TEXTURE_WRAP_R, glConversions.addressMode[desc.addressModeW])
 
-	gl.samplerParameteri(id, gl.TEXTURE_MIN_FILTER, glConversions.filterMode[desc.minFilter])
+	gl.samplerParameteri(id, gl.TEXTURE_MIN_FILTER, glConversions.minFilter[desc.minFilter][desc.mipmapFilter or "nearest"])
 	gl.samplerParameteri(id, gl.TEXTURE_MAG_FILTER, glConversions.filterMode[desc.magFilter])
 
 	if desc.lodMinClamp then

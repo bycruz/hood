@@ -14,6 +14,7 @@ local C = ffi.C
 ---@field dim hood.TextureDimension
 ---@field width number
 ---@field height number
+---@field levels number
 ---@field layers number # Array layers, 1 for a 3D texture
 ---@field isDepth boolean
 ---@field isTransient boolean # Nothing reads what a pass leaves in it
@@ -54,6 +55,7 @@ function Texture.new(device, descriptor)
 		width = extents.width,
 		height = extents.height or 1,
 		layers = layers,
+		levels = descriptor.mipLevelCount or 1,
 		isDepth = layout.isDepthFormat(descriptor.format),
 		isTransient = isTransient,
 	}, Texture)
@@ -71,6 +73,7 @@ function Texture.forSwapchain(swapchain)
 		width = swapchain.width,
 		height = swapchain.height,
 		layers = 1,
+		levels = 1,
 		isDepth = false,
 		isTransient = false,
 	}, Texture)
@@ -89,7 +92,7 @@ end
 ---@return number stride
 ---@return number rowsPerImage
 function Texture:writeLayout(descriptor)
-	local texel = convert.name(convert.texelSize, self.format, "texture format to write to")
+	local texel = convert.name(layout.texelSize, self.format, "texture format to write to")
 	return descriptor.bytesPerRow or (descriptor.rowLength or descriptor.width) * texel,
 		descriptor.rowsPerImage or descriptor.height
 end

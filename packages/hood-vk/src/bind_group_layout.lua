@@ -1,5 +1,6 @@
 local vk = require("vkapi") ---@cast vk vk & hood-vk.VkExtras
 local vkConversions = require("hood-vk.convert")
+local coreShader = require("hood-core.shader")
 
 ---@class hood-vk.BindGroupLayout: hood.BindGroupLayout
 ---@field handle vk.ffi.DescriptorSetLayout
@@ -8,9 +9,10 @@ local VKBindGroupLayout = {}
 VKBindGroupLayout.__index = VKBindGroupLayout
 
 ---@param device hood-vk.Device
----@param entries hood.BindingLayout[]
+---@param given hood.BindingLayout[] | hood.ShaderSource
 ---@return hood-vk.BindGroupLayout
-function VKBindGroupLayout.new(device, entries)
+function VKBindGroupLayout.new(device, given)
+	local entries = coreShader.bindings(given)
 	local bindings = vk.DescriptorSetLayoutBindingArray(#entries)
 	for i, entry in ipairs(entries) do
 		local stageFlags = 0

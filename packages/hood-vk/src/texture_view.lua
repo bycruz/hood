@@ -13,6 +13,8 @@ end
 ---@field texture hood-vk.Texture
 ---@field baseArrayLayer integer
 ---@field layerCount integer
+---@field levelCount integer?
+---@field baseMipLevel integer?
 ---@field _fromSwapchain boolean
 ---@field device hood-vk.Device
 local VKTextureView = {}
@@ -49,6 +51,7 @@ function VKTextureView.new(device, texture, descriptor)
 	end
 
 	local layerCount = descriptor.layerCount or vk.REMAINING_ARRAY_LAYERS
+	local levelCount = descriptor.levelCount or (texture.levels or 1) - (descriptor.baseMipLevel or 0)
 
 	local handle = device.handle:createImageView({
 		image = texture.handle,
@@ -57,7 +60,7 @@ function VKTextureView.new(device, texture, descriptor)
 		subresourceRange = {
 			aspectMask = aspect,
 			baseMipLevel = descriptor.baseMipLevel or 0,
-			levelCount = descriptor.levelCount or 1,
+			levelCount = levelCount,
 			baseArrayLayer = descriptor.baseArrayLayer or 0,
 			layerCount = layerCount,
 		},
@@ -68,6 +71,8 @@ function VKTextureView.new(device, texture, descriptor)
 		device = device,
 		handle = handle,
 		texture = texture,
+		levelCount = levelCount,
+		baseMipLevel = descriptor.baseMipLevel or 0,
 		baseArrayLayer = descriptor.baseArrayLayer or 0,
 		layerCount = layerCount,
 	}, VKTextureView)

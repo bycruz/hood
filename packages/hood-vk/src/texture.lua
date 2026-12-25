@@ -3,6 +3,7 @@ local vk = require("vkapi") ---@cast vk vk & hood-vk.VkExtras
 local layout = require("hood-core.layout")
 local vkConvert = require("hood-vk.convert")
 local memory = require("hood-vk.memory")
+local pass = require("hood-vk.pass")
 
 local VKTextureView = require("hood-vk.texture_view")
 
@@ -19,7 +20,12 @@ local function freeTexture(device, handle, deviceMemory)
 	end
 end
 
+-- How many textures there were. The driver may give a new image the handle of one that is gone, so a handle
+-- does not tell them apart.
+local _serial = 0
+
 ---@class hood-vk.Texture: hood.Texture
+---@field serial number? # Nothing for an image of a swapchain
 ---@field handle vk.ffi.Image
 ---@field memory vk.ffi.DeviceMemory?
 ---@field format number
@@ -108,11 +114,16 @@ function VKTexture.new(device, descriptor)
 
 	device.handle:bindImageMemory(handle, imageMemory, 0)
 
+	_serial = _serial + 1
+
 	return setmetatable({
 		device = device,
 		handle = handle,
+		serial = _serial,
 		memory = imageMemory,
 		format = format,
+		textureFormat = descriptor.format,
+		levels = descriptor.mipLevelCount or 1,
 		width = descriptor.extents.width,
 		height = descriptor.extents.height,
 		isDepth = isDepth,
@@ -136,6 +147,7 @@ function VKTexture.fromSwapchainImg(device, swapchain, handle, format, width, he
 		swapchain = swapchain,
 		handle = handle,
 		format = format,
+		textureFormat = vkConvert.from.textureFormat[format],
 		width = width,
 		height = height,
 		isSwapchain = true,
@@ -150,6 +162,8 @@ function VKTexture:destroy()
 	self.destroyed = true
 
 	local device, handle, memory = self.device, self.handle, self.memory
+
+	pass.dropFramebuffers(device, self.serial)
 
 	-- A frame that is still drawing with this image must finish before the driver lets it go.
 	self.device.queue:defer(freeTexture, device, handle, memory)

@@ -493,7 +493,7 @@ test.it("texture: a write of some of the rows leaves the others", function()
 	local readback = device:createBuffer({ size = W * H, usages = { "MAP_READ" } })
 	local encoder = device:createCommandEncoder()
 
-	encoder:copyTextureToBuffer({ texture = tex }, { buffer = readback, bytesPerRow = W * 4 }, { width = W, height = H })
+	encoder:copyTextureToBuffer({ texture = tex }, { buffer = readback, bytesPerRow = W }, { width = W, height = H })
 	device.queue:submit(encoder:finish())
 	device.queue:waitIdle()
 

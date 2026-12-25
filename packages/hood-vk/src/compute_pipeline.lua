@@ -1,5 +1,6 @@
 local ffi = require("ffi")
 local vk = require("vkapi") ---@cast vk vk & hood-vk.VkExtras
+local coreShader = require("hood-core.shader")
 
 --- Free a compute pipeline and its layout: what a destruction defers, rather than a closure.
 ---@param device hood-vk.Device
@@ -20,13 +21,11 @@ VKComputePipeline.__index = VKComputePipeline
 ---@param device hood-vk.Device
 ---@param descriptor hood.ComputePipelineDescriptor
 function VKComputePipeline.new(device, descriptor)
-	if descriptor.module.type ~= "spirv" then
-		error("Only SPIR-V shaders are supported in the Vulkan backend.")
-	end
+	local source = coreShader.source(descriptor.module, "compute", "spirv")
 
 	local shaderModule = device.handle:createShaderModule({
-		codeSize = #descriptor.module.source,
-		pCode = ffi.cast("const uint32_t*", descriptor.module.source),
+		codeSize = #source,
+		pCode = ffi.cast("const uint32_t*", source),
 	})
 
 	local descriptorSetLayouts = vk.DescriptorSetLayoutArray(1)

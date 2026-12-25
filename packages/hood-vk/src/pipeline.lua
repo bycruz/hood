@@ -2,6 +2,7 @@ local ffi = require("ffi")
 
 local vk = require("vkapi") ---@cast vk vk & hood-vk.VkExtras
 local coreLayout = require("hood-core.layout")
+local coreShader = require("hood-core.shader")
 local pass = require("hood-vk.pass")
 local vkConversions = require("hood-vk.convert")
 
@@ -121,18 +122,17 @@ VKPipeline.__index = VKPipeline
 ---@param descriptor hood.PipelineDescriptor
 ---@return hood-vk.Pipeline
 function VKPipeline.new(device, descriptor)
-	if descriptor.fragment.module.type ~= "spirv" or descriptor.vertex.module.type ~= "spirv" then
-		error("Only SPIR-V shaders are supported in the Vulkan backend.")
-	end
+	local vertexSource = coreShader.source(descriptor.vertex.module, "vertex", "spirv")
+	local fragmentSource = coreShader.source(descriptor.fragment.module, "fragment", "spirv")
 
 	local vertModule = device.handle:createShaderModule({
-		codeSize = #descriptor.vertex.module.source,
-		pCode = ffi.cast("const uint32_t*", descriptor.vertex.module.source),
+		codeSize = #vertexSource,
+		pCode = ffi.cast("const uint32_t*", vertexSource),
 	})
 
 	local fragModule = device.handle:createShaderModule({
-		codeSize = #descriptor.fragment.module.source,
-		pCode = ffi.cast("const uint32_t*", descriptor.fragment.module.source),
+		codeSize = #fragmentSource,
+		pCode = ffi.cast("const uint32_t*", fragmentSource),
 	})
 
 	local buffers = descriptor.vertex.buffers or {}

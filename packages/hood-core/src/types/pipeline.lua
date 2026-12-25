@@ -98,7 +98,7 @@
 
 ---@alias hood.LoadOp
 --- | { type: "clear", color: hood.Color }
---- | { type: "load" }
+--- | { type: "load" } # What it holds already, which is anything at all before it is drawn or written to
 
 ---@alias hood.DepthOp
 --- | { type: "clear", depth: number }
@@ -132,6 +132,16 @@
 ---| { type: "glsl", source: string }
 ---| { type: "spirv", source: string }
 ---| { type: "wgsl", source: string }
+---| hood.ShaderSource
+
+---@alias hood.ShaderTarget "spirv" | "glsl430" | "wgsl"
+
+--- A shader which writes itself in the language of the backend, as one of lusl does. The same object is the module
+--- of every stage it has, and what `createBindGroupLayout` takes.
+--- `samplerPairs` is the sampler each texture is read with, by name.
+---@alias hood.ShaderSource { emit: (fun(self: unknown, stage: "vertex" | "fragment" | "compute", target: hood.ShaderTarget): string), layout: (fun(self: unknown): hood.NamedBindingLayout[]), samplerPairs: (fun(self: unknown): table<string, string>) }
+
+---@alias hood.NamedBindingLayout { name: string, group: integer, binding: integer, type: "uniform-buffer" | "storage-buffer" | "texture" | "sampler" | "storageTexture", visibility: ("VERTEX" | "FRAGMENT" | "COMPUTE")[] }
 
 ---@alias hood.Color { r: number, g: number, b: number, a: number }
 

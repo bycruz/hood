@@ -2,6 +2,7 @@ local ffi = require("ffi")
 local wgpu = require("webgpu")
 
 local convert = require("hood-webgpu.convert")
+local layout = require("hood-core.layout")
 
 local C = ffi.C
 
@@ -327,7 +328,7 @@ function CommandEncoder:writeTexture(texture, descriptor, data)
 	self:assertNoPass("writeTexture")
 
 	local width, height, depth = descriptor.width, descriptor.height, descriptor.depth or 1
-	local rowBytes = width * convert.name(convert.texelSize, texture.format, "texture format to write to")
+	local rowBytes = width * convert.name(layout.texelSize, texture.format, "texture format to write to")
 	local stride, rowsPerImage = texture:writeLayout(descriptor)
 
 	-- The rows of a buffer have to be further apart than most pictures have them.
@@ -363,7 +364,7 @@ function CommandEncoder:copyTextureToBuffer(source, destination, copySize)
 	local buffer = destination.buffer --[[@as hood-webgpu.Buffer]]
 	local origin = source.origin
 	local stride = destination.bytesPerRow
-		or copySize.width * convert.name(convert.texelSize, texture.format, "texture format to read")
+		or copySize.width * convert.name(layout.texelSize, texture.format, "texture format to read")
 	if copySize.height > 1 and stride % ROW_ALIGNMENT ~= 0 then
 		error("hood: WebGPU copies rows which are a multiple of 256 bytes apart, and bytesPerRow is " .. stride)
 	end

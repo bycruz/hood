@@ -3,13 +3,20 @@ local glConversions = require("hood-gl.convert")
 local ffi = require("ffi")
 
 local core = require("hood-core")
+local layout = require("hood-core.layout")
+local extra = require("hood-gl.extra")
 
 local GLVAO = require("hood-gl.vao")
 
 -- Clip control's tokens, absent from glapi's enum tables: the corner window coordinates count
--- from, and the range z is measured in.
+-- from, and the range z is measured in, which is 0 to 1 in Vulkan and WebGPU.
 local LOWER_LEFT, UPPER_LEFT = 0x8CA1, 0x8CA2
-local NEGATIVE_ONE_TO_ONE = 0x935E
+local ZERO_TO_ONE = 0x935F
+
+local COLOR, FRAMEBUFFER_SRGB = 0x1800, 0x8DB9
+local ONE = 1
+
+local clearFloats, clearIntegers = ffi.new("float[4]"), ffi.new("uint32_t[4]")
 
 ---@class hood-gl.CommandBuffer
 ---@field commands hood-gl.Command[]
@@ -22,12 +29,19 @@ function GLCommandBuffer.new(commands)
 end
 
 ---@param op hood.LoadOp
-local function executeOp(op)
-	if op.type == "clear" then
-		gl.clearColor(op.color.r, op.color.g, op.color.b, op.color.a)
-		gl.clear(gl.COLOR_BUFFER_BIT)
-	elseif op.type == "load" then
-		-- Do nothing, just keep the existing content
+---@param target number # Which colour attachment
+---@param isInteger boolean
+local function executeOp(op, target, isInteger)
+	if op.type ~= "clear" then return end
+
+	-- The channels the last pipeline did not write to are cleared, too.
+	extra.glColorMaski(target, true, true, true, true)
+	local color, into = op.color, isInteger and clearIntegers or clearFloats
+	into[0], into[1], into[2], into[3] = color.r, color.g, color.b, color.a
+	if isInteger then
+		extra.glClearBufferuiv(COLOR, target, into)
+	else
+		extra.glClearBufferfv(COLOR, target, into)
 	end
 end
 
@@ -58,7 +72,7 @@ local computePipelines = setmetatable({}, {
 
 -- FBOs cannot be shared across GL contexts, so the cache is keyed by context first (weakly, so
 -- entries go when the context does) and by attachment signature second.
----@type table<hood-gl.Context, table<string, number>>
+---@type table<hood-gl.Context, table<string, { id: number, textures: hood-gl.Texture[] }>>
 local fboCache = setmetatable({}, { __mode = "k" })
 
 ---@param descriptor hood.RenderPassDescriptor
@@ -73,6 +87,31 @@ local function makeAttachmentKey(descriptor)
 		parts[#parts + 1] = string.format("d:%d:%d:%d", view.id, view.baseMipLevel, view.baseArrayLayer)
 	end
 	return table.concat(parts, "|")
+end
+
+--- Lets go of the framebuffers of textures which are gone: the driver hands their names out again, and what
+--- would be drawn to is the texture that had it before.
+---@param cache table<string, { id: number, textures: hood-gl.Texture[] }>
+local function dropStale(cache)
+	for key, framebuffer in pairs(cache) do
+		for _, texture in ipairs(framebuffer.textures) do
+			if texture.destroyed then
+				gl.deleteFramebuffers(1, ffi.new("unsigned int[1]", framebuffer.id))
+				cache[key] = nil
+				break
+			end
+		end
+	end
+end
+
+--- Whether every texture of a framebuffer is the one it was made with.
+---@param framebuffer { id: number, textures: hood-gl.Texture[] }
+---@return boolean
+local function isAlive(framebuffer)
+	for _, texture in ipairs(framebuffer.textures) do
+		if texture.destroyed then return false end
+	end
+	return true
 end
 
 ---@param fbo number
@@ -97,20 +136,26 @@ local function getOrCreateFBO(ctx, descriptor)
 	end
 	local cache = fboCache[ctx]
 	local key = makeAttachmentKey(descriptor)
-	if cache[key] then
-		return cache[key]
-	end
+	local cached = cache[key]
+	if cached and isAlive(cached) then return cached.id end
+	dropStale(cache)
 
 	local fbo = gl.createFramebuffer()
+	local textures, drawn = {}, ffi.new("unsigned int[?]", math.max(1, #descriptor.colorAttachments))
 
 	for i, att in ipairs(descriptor.colorAttachments) do
 		local view = att.texture --[[@as hood-gl.TextureView]]
 		attachTextureToFBO(fbo, gl.COLOR_ATTACHMENT0 + (i - 1), view)
+		textures[#textures + 1] = view.texture
+		drawn[i - 1] = gl.COLOR_ATTACHMENT0 + (i - 1)
 	end
+	-- Without this only the first is drawn to.
+	if #descriptor.colorAttachments > 1 then extra.glNamedFramebufferDrawBuffers(fbo, #descriptor.colorAttachments, drawn) end
 
 	if descriptor.depthStencilAttachment then
 		local view = descriptor.depthStencilAttachment.texture --[[@as hood-gl.TextureView]]
 		attachTextureToFBO(fbo, gl.DEPTH_ATTACHMENT, view)
+		textures[#textures + 1] = view.texture
 	end
 
 	-- Depth-only FBOs need color reads/writes explicitly disabled.
@@ -119,8 +164,48 @@ local function getOrCreateFBO(ctx, descriptor)
 		gl.namedFramebufferReadBuffer(fbo, gl.NONE)
 	end
 
-	cache[key] = fbo
+	cache[key] = { id = fbo, textures = textures }
 	return fbo
+end
+
+--- Whether each colour target blends, and the channels it takes.
+---@param targets hood.ColorTargetState[]
+local function setTargets(targets)
+	for index, target in ipairs(targets) do
+		local at = index - 1
+		if target.blend == "alpha-blending" then
+			extra.glEnablei(gl.BLEND, at)
+			extra.glBlendFuncSeparatei(at, gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, ONE, gl.ONE_MINUS_SRC_ALPHA)
+		else
+			extra.glDisablei(gl.BLEND, at)
+		end
+		local mask = target.writeMask or 0xF
+		extra.glColorMaski(at, bit.band(mask, 1) ~= 0, bit.band(mask, 2) ~= 0, bit.band(mask, 4) ~= 0, bit.band(mask, 8) ~= 0)
+	end
+end
+
+--- The buffers a draw reads, which an app may set before the pipeline and which stay for the next one. Where
+--- they are read from is the pipeline's to say, so they are bound for a draw.
+---@class hood-gl.VertexState
+---@field buffers table<number, hood-gl.Buffer> # By slot
+---@field offsets table<number, number>
+---@field isBound boolean
+---@field attributes hood.VertexLayout.ResolvedAttribute[]?
+
+---@param vertices hood-gl.VertexState
+---@param vao hood-gl.VAO?
+---@param pipeline hood-gl.Pipeline?
+local function bindVertices(vertices, vao, pipeline)
+	if vertices.isBound then return end
+	if not vao or not pipeline then error("hood: a draw needs a render pass and a pipeline") end
+	vertices.isBound = true
+
+	vao:reset()
+	for index, buffer in ipairs(pipeline.vertex.buffers or {}) do
+		local held = vertices.buffers[index - 1]
+		if not held then error("hood: the pipeline reads vertex buffer " .. index - 1 .. ", and none is set") end
+		vao:setVertexBuffer(held, buffer, index - 1, vertices.offsets[index - 1], vertices.attributes)
+	end
 end
 
 ---@param queueCtx hood-gl.Context  # The headless context (resource ops, compute)
@@ -136,11 +221,12 @@ function GLCommandBuffer:execute(queueCtx, renderCtx)
 	---@type hood-gl.VAO?
 	local vao
 
-	---@type hood.VertexLayout.ResolvedAttribute[]?
-	local vertexAttributes
+	---@type hood-gl.VertexState
+	local vertices = { buffers = {}, offsets = {}, isBound = false }
 
 	local indexType = gl.UNSIGNED_INT
 	local indexSize = 4
+	local indexOffset = 0
 
 	-- So a mismatched end is reported rather than unbinding someone else's framebuffer.
 	local inRenderPass = false
@@ -196,14 +282,15 @@ function GLCommandBuffer:execute(queueCtx, renderCtx)
 			-- backends agree.
 			--
 			-- The window is left alone: what it displays is its bottom row either way.
-			if isBackbuffer then
-				gl.clipControl(LOWER_LEFT, NEGATIVE_ONE_TO_ONE)
-			else
-				gl.clipControl(UPPER_LEFT, NEGATIVE_ONE_TO_ONE)
-			end
+			gl.clipControl(isBackbuffer and LOWER_LEFT or UPPER_LEFT, ZERO_TO_ONE)
 
-			for _, attachment in ipairs(attachments) do
-				executeOp(attachment.op)
+			-- Only a texture with an sRGB format encodes what is written. A window takes it as it is.
+			if isBackbuffer then gl.disable(FRAMEBUFFER_SRGB) else gl.enable(FRAMEBUFFER_SRGB) end
+			vertices.isBound = false
+
+			for index, attachment in ipairs(attachments) do
+				local described = (attachment.texture --[[@as hood-gl.TextureView]]).descriptor
+				executeOp(attachment.op, index - 1, described ~= nil and described.format == "rgba8uint")
 			end
 
 			if depthStencilAttachment then
@@ -215,7 +302,8 @@ function GLCommandBuffer:execute(queueCtx, renderCtx)
 
 			-- Resolved once here, since where an attribute reads from is a property of the
 			-- pipeline rather than of the binding.
-			vertexAttributes = core.VertexLayout.resolveLocations(pipeline.vertex.buffers)
+			vertices.attributes = core.VertexLayout.resolveLocations(pipeline.vertex.buffers or {})
+			vertices.isBound = false
 
 			local rawPipeline = pipelines[pipeline]
 			if not rawPipeline then
@@ -244,45 +332,35 @@ function GLCommandBuffer:execute(queueCtx, renderCtx)
 					gl.disable(gl.CULL_FACE)
 				end
 
-				if pipeline.primitive.frontFace then
-					gl.frontFace(glConversions.frontFace[pipeline.primitive.frontFace])
-				end
 			else
 				gl.disable(gl.CULL_FACE)
 			end
+			-- Also without culling, as a shader may ask which side it is.
+			gl.frontFace(glConversions.frontFace[pipeline.primitive and pipeline.primitive.frontFace or "counter-clockwise"])
 
-			for _, target in ipairs(pipeline.fragment.targets or {}) do
-				if target.blend == "alpha-blending" then
-					gl.enable(gl.BLEND)
-					gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
-				else
-					gl.disable(gl.BLEND)
-				end
-			end
+			setTargets(pipeline.fragment.targets or {})
 		elseif command.type == "setViewport" then
 			gl.viewport(command.x, command.y, command.width, command.height)
 		elseif command.type == "endRendering" then
 			if not inRenderPass then
-				error("hood: endRendering was called with no open render pass; a pass is "
-					.. "started by setPipeline, so bind the pipeline before drawing, even "
-					.. "for a frame with nothing in it")
+				error("hood: endRendering was called with no open render pass")
 			end
 			inRenderPass = false
 
 			gl.bindFramebuffer(gl.FRAMEBUFFER, 0)
 		elseif command.type == "setVertexBuffer" then
-			if not pipeline then
-				error("Pipeline must be set before setting vertex buffers")
-			end
-
-			vao:setVertexBuffer(command.buffer, pipeline.vertex.buffers[command.slot + 1], command.slot,
-				command.offset, vertexAttributes)
+			vertices.buffers[command.slot], vertices.offsets[command.slot] = command.buffer, command.offset
+			vertices.isBound = false
 		elseif command.type == "setIndexBuffer" then
 			vao:setIndexBuffer(command.buffer)
 			indexType = glConversions.indexFormat[command.format]
 			indexSize = command.format == "u16" and 2 or 4
+			indexOffset = command.offset
 		elseif command.type == "writeBuffer" then
 			command.buffer:setSlice(command.size, command.data, command.offset)
+		elseif command.type == "copyBuffer" then
+			extra.glCopyNamedBufferSubData(command.source.id, command.destination.id, command.sourceOffset,
+				command.destinationOffset, command.size)
 		elseif command.type == "writeTexture" then
 			command.texture:writeData(command.descriptor, command.data)
 		elseif command.type == "copyTextureToBuffer" then
@@ -299,7 +377,8 @@ function GLCommandBuffer:execute(queueCtx, renderCtx)
 				"Unsupported texture format for copyTextureToBuffer")
 
 			gl.pixelStorei(gl.PACK_ALIGNMENT, 1)
-			gl.pixelStorei(gl.PACK_ROW_LENGTH, destination.bytesPerRow and (destination.bytesPerRow / 4) or 0)
+			local _, rowTexels = layout.rows(texture.descriptor.format, copySize.width, destination.bytesPerRow)
+			gl.pixelStorei(gl.PACK_ROW_LENGTH, rowTexels)
 			gl.pixelStorei(gl.PACK_IMAGE_HEIGHT, destination.rowsPerImage or 0)
 
 			gl.bindBuffer(gl.PIXEL_PACK_BUFFER, buffer.id)
@@ -315,19 +394,25 @@ function GLCommandBuffer:execute(queueCtx, renderCtx)
 			for _, entry in ipairs(command.bindGroup.entries) do
 				if entry.type == "buffer" or entry.type == "uniform-buffer" or entry.type == "storage-buffer" then
 					local buffer = entry.buffer --[[@as hood-gl.Buffer]]
-					if buffer.isUniform then
+					if entry.type == "uniform-buffer" or entry.type == "buffer" and buffer.isUniform then
 						gl.bindBufferBase(gl.UNIFORM_BUFFER, entry.binding, buffer.id)
-					elseif buffer.isStorage then
+					elseif entry.type == "storage-buffer" or buffer.isStorage then
 						gl.bindBufferBase(gl.SHADER_STORAGE_BUFFER, entry.binding, buffer.id)
 					else
 						error("Only uniform or storage buffers are supported in bind groups for now")
 					end
 				elseif entry.type == "texture" then
 					local texture = entry.texture --[[@as hood-gl.TextureView]]
-					gl.bindTextureUnit(entry.binding, texture.id)
+					gl.bindTextureUnit(entry.binding, texture:sampled())
 				elseif entry.type == "sampler" then
 					local sampler = entry.sampler --[[@as hood-gl.Sampler]]
-					gl.bindSampler(entry.binding, sampler.id)
+					-- A texture and its sampler are one here. A shader of lusl says which are read together.
+					local units = command.bindGroup.textures and command.bindGroup.textures[entry.binding]
+					if units then
+						for _, unit in ipairs(units) do gl.bindSampler(unit, sampler.id) end
+					else
+						gl.bindSampler(entry.binding, sampler.id)
+					end
 				elseif entry.type == "storageTexture" then
 					local texture = entry.texture --[[@as hood-gl.TextureView]]
 
@@ -336,29 +421,26 @@ function GLCommandBuffer:execute(queueCtx, renderCtx)
 				end
 			end
 		elseif command.type == "drawIndexed" then
+			bindVertices(vertices, vao, pipeline)
 			-- firstIndex is scaled: indices address bytes into the element buffer.
-			local indices = ffi.cast("const void*", command.firstIndex * indexSize)
-
-			if command.firstInstance and command.firstInstance ~= 0 then
-				error("hood: the OpenGL backend has no firstInstance; offset the instance buffer instead")
-			end
-
-			-- An instance count of 1 is an ordinary indexed draw.
-			gl.drawElementsInstancedBaseVertex(gl.TRIANGLES, command.indexCount, indexType,
-				indices, command.instanceCount or 1, command.baseVertex)
+			local indices = ffi.cast("const void*", indexOffset + command.firstIndex * indexSize)
+			extra.glDrawElementsInstancedBaseVertexBaseInstance(gl.TRIANGLES, command.indexCount, indexType,
+				indices, command.instanceCount or 1, command.baseVertex, command.firstInstance)
 		elseif command.type == "drawIndexedIndirect" then
 			-- glDrawElementsIndirect issues exactly one draw and ignores the count, so the multi
 			-- form is what issues them all. Each command carries its own firstIndex and vertex.
+			bindVertices(vertices, vao, pipeline)
+			if indexOffset ~= 0 then
+				error("hood: OpenGL draws from a buffer only with indices that start at 0 of theirs")
+			end
 			gl.bindBuffer(gl.DRAW_INDIRECT_BUFFER, command.buffer.id)
 			gl.multiDrawElementsIndirect(gl.TRIANGLES, indexType, ffi.cast("const void*", command.offset),
 				command.drawCount, command.stride)
 			gl.bindBuffer(gl.DRAW_INDIRECT_BUFFER, 0)
 		elseif command.type == "draw" then
-			if command.firstInstance and command.firstInstance ~= 0 then
-				error("hood: the OpenGL backend has no firstInstance; offset the instance buffer instead")
-			end
-
-			gl.drawArraysInstanced(gl.TRIANGLES, command.firstVertex, command.vertexCount, command.instanceCount or 1)
+			bindVertices(vertices, vao, pipeline)
+			extra.glDrawArraysInstancedBaseInstance(gl.TRIANGLES, command.firstVertex, command.vertexCount,
+				command.instanceCount or 1, command.firstInstance)
 		elseif command.type == "beginComputePass" then
 			gl.bindVertexArray(0)
 		elseif command.type == "endComputePass" then

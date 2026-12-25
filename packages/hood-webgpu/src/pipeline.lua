@@ -2,6 +2,7 @@ local ffi = require("ffi")
 local wgpu = require("webgpu")
 
 local convert = require("hood-webgpu.convert")
+local coreShader = require("hood-core.shader")
 
 local C = ffi.C
 
@@ -51,12 +52,14 @@ end
 ---@return hood-webgpu.Pipeline
 function Pipeline.new(device, descriptor)
 	local vertex, fragment = descriptor.vertex, descriptor.fragment
-	local vertexModule = device:createShaderModule(vertex.module)
-	local fragmentModule = device:createShaderModule(fragment.module)
+	local vertexSource = coreShader.source(vertex.module, "vertex", "wgsl")
+	local fragmentSource = coreShader.source(fragment.module, "fragment", "wgsl")
+	local vertexModule = device:createShaderModule(vertexSource)
+	local fragmentModule = device:createShaderModule(fragmentSource)
 
 	-- hood has no layout for a pipeline without bindings.
 	local program = descriptor.layout or device:createBindGroupLayout({}) --[[@as hood-webgpu.BindGroupLayout]]
-	local layout = program:resolve({ vertex.module.source, fragment.module.source })
+	local layout = program:resolve({ vertexSource, fragmentSource })
 
 	-- The entry points are left to the browser, which takes the only one a module has for the stage.
 	local info = wgpu.new("WGPURenderPipelineDescriptor", { layout = layout.pipelineLayout })

@@ -1,3 +1,5 @@
+local coreShader = require("hood-core.shader")
+
 local GLBuffer = require("hood-gl.buffer")
 local GLCommandEncoder = require("hood-gl.command_encoder")
 local GLContext = require("hood-gl.context")
@@ -45,6 +47,7 @@ function GLDevice:createBindGroup(descriptor)
 	-- set, so there is no driver object to free. `destroy` exists for callers that free theirs.
 	return {
 		entries = descriptor.entries,
+		textures = descriptor.layout and descriptor.layout.textures,
 
 		destroy = function(self)
 			---@cast self hood.BindGroup
@@ -53,12 +56,14 @@ function GLDevice:createBindGroup(descriptor)
 	}
 end
 
----@param entries hood.BindingLayout[]
+---@param given hood.BindingLayout[] | hood.ShaderSource
 ---@return hood.BindGroupLayout
 ---@param self hood-gl.Device
-function GLDevice:createBindGroupLayout(entries)
+function GLDevice:createBindGroupLayout(given)
+	local entries, textures = coreShader.bindings(given)
 	return {
 		entries = entries,
+		textures = textures,
 
 		destroy = function(self)
 			---@cast self hood.BindGroup

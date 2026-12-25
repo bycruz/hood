@@ -1,6 +1,8 @@
 local gl = require("glapi") ---@cast gl gl & hood-gl.GlConstants
 local ffi = require("ffi")
 
+local extra = require("hood-gl.extra")
+
 --- The GL type each attribute type is read as. The integer and half float types
 --- let a vertex be packed; `normalized` on the attribute is what asks the
 --- hardware to scale them into floats for the shader.
@@ -17,13 +19,14 @@ local glAttributeType = {
 
 ---@class hood-gl.VAO
 ---@field id number
+---@field enabled table<number, boolean> # By location
 local GLVAO = {}
 GLVAO.__index = GLVAO
 
 function GLVAO.new()
 	local handle = ffi.new("GLuint[1]")
 	gl.createVertexArrays(1, handle)
-	return setmetatable({ id = handle[0] }, GLVAO)
+	return setmetatable({ id = handle[0], enabled = {} }, GLVAO)
 end
 
 ---@param self hood-gl.VAO
@@ -60,6 +63,7 @@ function GLVAO:setVertexBuffer(buffer, descriptor, bindingIndex, offset, attribu
 			end
 
 			gl.enableVertexArrayAttrib(self.id, resolved.location)
+			self.enabled[resolved.location] = true
 			gl.vertexArrayAttribFormat(self.id, resolved.location, attr.size, glType, attr.normalized and 1 or 0, attr.offset)
 			gl.vertexArrayAttribBinding(self.id, resolved.location, bindingIndex)
 		end
@@ -67,6 +71,16 @@ function GLVAO:setVertexBuffer(buffer, descriptor, bindingIndex, offset, attribu
 
 	-- Divisor 0 advances this binding once per vertex, 1 once per instance.
 	gl.vertexArrayBindingDivisor(self.id, bindingIndex, descriptor:isInstanceRate() and 1 or 0)
+end
+
+--- Before the buffers of another pipeline: one that reads fewer attributes must not have the others read from
+--- a buffer which may be gone.
+---@param self hood-gl.VAO
+function GLVAO:reset()
+	for location, isEnabled in pairs(self.enabled) do
+		if isEnabled then extra.glDisableVertexArrayAttrib(self.id, location) end
+		self.enabled[location] = false
+	end
 end
 
 ---@param buffer hood-gl.Buffer

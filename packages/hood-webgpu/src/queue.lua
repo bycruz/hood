@@ -2,6 +2,7 @@ local ffi = require("ffi")
 local wgpu = require("webgpu")
 
 local convert = require("hood-webgpu.convert")
+local coreLayout = require("hood-core.layout")
 
 local C = ffi.C
 
@@ -122,7 +123,7 @@ end
 ---@param descriptor hood.TextureWriteDescriptor
 ---@param data ffi.cdata*
 function Queue:writeTexture(texture, descriptor, data)
-	local rowBytes = descriptor.width * convert.name(convert.texelSize, texture.format, "texture format to write to")
+	local rowBytes = descriptor.width * convert.name(coreLayout.texelSize, texture.format, "texture format to write to")
 	local stride, rowsPerImage = texture:writeLayout(descriptor)
 	local rows = rowsPerImage * ((descriptor.depth or 1) - 1) + descriptor.height
 

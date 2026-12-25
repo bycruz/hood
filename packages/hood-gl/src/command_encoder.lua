@@ -1,4 +1,17 @@
+local ffi = require("ffi")
+
 local GLCommandBuffer = require("hood-gl.command_buffer")
+local layout = require("hood-core.layout")
+
+--- What the data is when it is recorded. The commands run at the submit, and the app may have written over it.
+---@param data ffi.cdata*
+---@param size number
+---@return ffi.cdata*
+local function snapshot(data, size)
+	local copy = ffi.new("uint8_t[?]", size)
+	ffi.copy(copy, data, size)
+	return copy
+end
 
 ---@alias hood-gl.Command
 ---| { type: "beginRendering", descriptor: hood.RenderPassDescriptor }
@@ -12,6 +25,7 @@ local GLCommandBuffer = require("hood-gl.command_buffer")
 ---| { type: "drawIndexed", indexCount: number, instanceCount: number, firstIndex: number, baseVertex: number, firstInstance: number }
 ---| { type: "drawIndexedIndirect", buffer: hood-gl.Buffer, offset: number, drawCount: number, stride: number }
 ---| { type: "writeBuffer", buffer: hood-gl.Buffer, size: number, data: ffi.cdata*, offset: number }
+---| { type: "copyBuffer", source: hood-gl.Buffer, destination: hood-gl.Buffer, size: number, sourceOffset: number, destinationOffset: number }
 ---| { type: "writeTexture", texture: hood-gl.Texture, descriptor: hood.TextureWriteDescriptor, data: ffi.cdata* }
 ---| { type: "copyTextureToBuffer", source: hood.ImageCopyTexture, destination: hood.ImageCopyBuffer, copySize: hood.Extent3D }
 ---| { type: "beginComputePass", descriptor: hood.ComputePassDescriptor }
@@ -133,7 +147,7 @@ function GLCommandEncoder:writeBuffer(buffer, size, data, offset)
 		type = "writeBuffer",
 		buffer = buffer,
 		size = size,
-		data = data,
+		data = snapshot(data, size),
 		offset = offset,
 	}
 end
@@ -143,11 +157,38 @@ end
 ---@param data ffi.cdata*
 ---@param self hood-gl.Encoder
 function GLCommandEncoder:writeTexture(texture, descriptor, data)
+	-- The descriptor too: an app writes many textures with one table.
+	local copy = {}
+	for name, value in pairs(descriptor) do copy[name] = value end
+	local stride, _, texel = layout.rows(texture.descriptor.format, copy.width, copy.bytesPerRow, copy.rowLength)
+	local rows = (copy.rowsPerImage or copy.height) * ((copy.depth or 1) - 1) + copy.height
+	local from = ffi.cast("const uint8_t *", data) + (copy.offset or 0)
+	copy.offset = 0
+
 	self.commands[#self.commands + 1] = {
 		type = "writeTexture",
 		texture = texture,
-		descriptor = descriptor,
-		data = data,
+		descriptor = copy,
+		data = snapshot(from, stride * (rows - 1) + copy.width * texel),
+	}
+end
+
+---@param source hood-gl.Buffer
+---@param destination hood-gl.Buffer
+---@param size number
+---@param sourceOffset number?
+---@param destinationOffset number?
+---@param self hood-gl.Encoder
+function GLCommandEncoder:copyBuffer(source, destination, size, sourceOffset, destinationOffset)
+	source:assertWriteFits(size, sourceOffset)
+	destination:assertWriteFits(size, destinationOffset)
+	self.commands[#self.commands + 1] = {
+		type = "copyBuffer",
+		source = source,
+		destination = destination,
+		size = size,
+		sourceOffset = sourceOffset or 0,
+		destinationOffset = destinationOffset or 0,
 	}
 end
 

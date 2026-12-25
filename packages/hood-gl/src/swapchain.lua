@@ -6,6 +6,7 @@ local GLTexture = require("hood-gl.texture")
 ---@field window winit.Window?
 ---@field width number
 ---@field height number
+---@field format hood.TextureFormat
 local GLSwapchain = {}
 GLSwapchain.__index = GLSwapchain
 
@@ -14,7 +15,7 @@ GLSwapchain.__index = GLSwapchain
 ---@param height number
 ---@param window winit.Window?
 function GLSwapchain.new(ctx, width, height, window)
-	return setmetatable({ ctx = ctx, width = width, height = height, window = window }, GLSwapchain)
+	return setmetatable({ ctx = ctx, width = width, height = height, window = window, format = "rgba8unorm" }, GLSwapchain)
 end
 
 ---@param self hood-gl.Swapchain

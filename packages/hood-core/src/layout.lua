@@ -16,6 +16,32 @@ function layout.isDepthFormat(format)
 	return depthFormats[format] == true
 end
 
+--- Bytes a texel takes, for the formats that are written to and read back.
+---@type table<hood.TextureFormat, number>
+layout.texelSize = {
+	["rgba8unorm"] = 4,
+	["rgba8unorm-srgb"] = 4,
+	["rgba8uint"] = 4,
+	["r8unorm"] = 1,
+	["bgra8unorm"] = 4,
+	["bgra8unorm-srgb"] = 4,
+}
+
+--- How a write or a copy goes over its rows.
+---@param format hood.TextureFormat
+---@param width number
+---@param bytesPerRow number?
+---@param rowLength number? # In texels
+---@return number stride # Bytes from one row to the next
+---@return number texels # The same in texels
+---@return number texel # Bytes of one
+function layout.rows(format, width, bytesPerRow, rowLength)
+	local texel = layout.texelSize[format]
+	if not texel then error("hood: a texture of " .. tostring(format) .. " cannot be copied", 3) end
+	local stride = bytesPerRow or (rowLength or width) * texel
+	return stride, stride / texel, texel
+end
+
 --- Reject a write that does not fit its buffer, before it reaches a driver.
 ---
 --- Neither vkCmdCopyBuffer nor glNamedBufferSubData bounds checks its destination: an
