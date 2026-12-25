@@ -8,7 +8,7 @@ end
 local hood = loadHood()
 
 ---@type hood.InstanceBackend
-local backend = os.getenv("VULKAN") and "vulkan" or "opengl"
+local backend = jit.arch == "wasm32" and "webgpu" or os.getenv("VULKAN") and "vulkan" or "opengl"
 print("Using backend:", backend)
 
 local pathSep = string.sub(package.config, 1, 1)
@@ -20,7 +20,8 @@ local function directoryOf(text)
 	---@cast found string
 	return found
 end
-local dirName = directoryOf(entry)
+-- On the web, the files named in lde.json are in the working directory.
+local shaderDir = backend == "webgpu" and "shaders" or directoryOf(entry) .. "/../../shaders"
 
 -- Create event loop and window
 local eventLoop = winit.EventLoop.new()
@@ -92,9 +93,9 @@ device.queue:writeBuffer(
 	ffi.new("uint32_t[?]", #indices, indices)
 )
 
-local shaderType = backend == "opengl" and "glsl" or "spirv"
+local shaderType = backend == "opengl" and "glsl" or backend == "webgpu" and "wgsl" or "spirv"
 ---@type string
-local shaderExt = backend == "opengl" and "glsl" or "spv"
+local shaderExt = shaderType == "spirv" and "spv" or shaderType
 
 -- None needed for this example.
 -- In the future, this will not be needed with spirv reflection.
@@ -114,14 +115,14 @@ local pipeline = device:createPipeline({
 	vertex = {
 		module = {
 			type = shaderType,
-			source = readFile(dirName .. "/../../shaders/triangle.vert." .. shaderExt),
+			source = readFile(shaderDir .. "/triangle.vert." .. shaderExt),
 		},
 		buffers = { vertexLayout },
 	},
 	fragment = {
 		module = {
 			type = shaderType,
-			source = readFile(dirName .. "/../../shaders/triangle.frag." .. shaderExt),
+			source = readFile(shaderDir .. "/triangle.frag." .. shaderExt),
 		},
 		targets = {
 			{

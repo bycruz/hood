@@ -4,5 +4,6 @@
 	"dependencies": {
 		"hood": { "path": "../../packages/hood", "features": ["vk", "gl"] },
 		"winit": { "version": "0.1" }
-	}
+	},
+	"web": { "files": ["shaders"] }
 }

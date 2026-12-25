@@ -1,6 +1,3 @@
-local source = debug.getinfo(1, "S").source:sub(2)
-local dirName = assert(source:match("^(.*[/\\])")):sub(1, -2)
-
 ---@param stage "vert" | "frag"
 ---@param glslPath string
 ---@param outputPath string
@@ -25,15 +22,15 @@ local function exists(path)
 end
 
 if os.getenv("VULKAN") then
-	local inputVertex = dirName .. "/shaders/triangle.vert.glsl"
-	local outputVertex = dirName .. "/shaders/triangle.vert.spv"
+	local inputVertex = "shaders/triangle.vert.glsl"
+	local outputVertex = "shaders/triangle.vert.spv"
 	if not exists(outputVertex) then
 		print("SPIR-V vertex shader not found, compiling GLSL to SPIR-V...")
 		glslToSpirv("vert", inputVertex, outputVertex)
 	end
 
-	local inputFragment = dirName .. "/shaders/triangle.frag.glsl"
-	local outputFragment = dirName .. "/shaders/triangle.frag.spv"
+	local inputFragment = "shaders/triangle.frag.glsl"
+	local outputFragment = "shaders/triangle.frag.spv"
 	if not exists(outputFragment) then
 		print("SPIR-V fragment shader not found, compiling GLSL to SPIR-V...")
 		glslToSpirv("frag", inputFragment, outputFragment)
