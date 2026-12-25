@@ -18,6 +18,56 @@ local gdi = require("winapi.gdi")
 local Win32Context = {}
 Win32Context.__index = Win32Context
 
+---@class hood-gl.Wgl
+---@field createContextAttribs fun(display: user32.HDC, shared: wgl.HGLRC?, attributes: ffi.cdata*): wgl.HGLRC
+---@field swapInterval (fun(interval: number): number)?
+
+---@type hood-gl.Wgl?
+local extensions = nil
+
+--- What is not in opengl32 itself. The driver answers for it only while a context is current, so the first
+--- call makes one of the old kind to ask with.
+---@param display user32.HDC # With its pixel format set
+---@return hood-gl.Wgl
+local function loadExtensions(display)
+	if extensions ~= nil then return extensions end
+
+	local old = wgl.createContext(display)
+	if old == nil or not wgl.makeCurrent(display, old) then
+		error("Failed to create OpenGL context: " .. tostring(kernel32.getLastErrorMessage()))
+	end
+	local create = wgl.getProcAddress("wglCreateContextAttribsARB")
+	local interval = wgl.getProcAddress("wglSwapIntervalEXT")
+	wgl.makeCurrent(display, nil)
+	wgl.deleteContext(old)
+
+	if create == nil then error("The OpenGL driver is too old: hood needs OpenGL 4.5") end
+	extensions = {
+		createContextAttribs = ffi.cast("HGLRC (*)(HDC, HGLRC, const int *)", create),
+		swapInterval = interval ~= nil and ffi.cast("BOOL (*)(int)", interval) or nil,
+	}
+	return extensions
+end
+
+local CONTEXT_ATTRIBUTES = ffi.new("const int[7]", {
+	0x2091, 4, -- WGL_CONTEXT_MAJOR_VERSION_ARB
+	0x2092, 5, -- WGL_CONTEXT_MINOR_VERSION_ARB
+	0x9126, 1, -- WGL_CONTEXT_PROFILE_MASK_ARB: the core profile
+	0,
+})
+
+--- The same context as on Linux. Without a version asked for, a driver may answer with one before 4.5.
+---@param display user32.HDC # With its pixel format set
+---@param sharedCtx Win32Context?
+---@return wgl.HGLRC
+local function createContext(display, sharedCtx)
+	local context = loadExtensions(display).createContextAttribs(display, sharedCtx and sharedCtx.ctx, CONTEXT_ATTRIBUTES)
+	if context == nil then
+		error("Failed to create an OpenGL 4.5 context: " .. tostring(kernel32.getLastErrorMessage()))
+	end
+	return context
+end
+
 local headlessClassCount = 0
 
 ---Register a window class for a headless OpenGL context.
@@ -78,18 +128,10 @@ function Win32Context.fromHeadless(sharedCtx)
 		error("Failed to set pixel format: " .. tostring(kernel32.getLastErrorMessage()))
 	end
 
-	local hglrc = wgl.createContext(hdc)
-	if not hglrc then
+	local ok, hglrc = pcall(createContext, hdc, sharedCtx)
+	if not ok then
 		user32.destroyWindow(ffi.cast("void*", hwnd))
-		error("Failed to create OpenGL context: " .. tostring(kernel32.getLastErrorMessage()))
-	end
-
-	if sharedCtx then
-		if not wgl.shareLists(sharedCtx.ctx, hglrc) then
-			wgl.deleteContext(hglrc)
-			user32.destroyWindow(ffi.cast("void*", hwnd))
-			error("Failed to share OpenGL lists: " .. tostring(kernel32.getLastErrorMessage()))
-		end
+		error(hglrc, 0)
 	end
 
 	return setmetatable({
@@ -115,23 +157,11 @@ function Win32Context.fromWindow(window, sharedCtx)
 		error("Failed to set pixel format: " .. tostring(kernel32.getLastErrorMessage()))
 	end
 
-	local hglrc = wgl.createContext(hdc)
-	if not hglrc then
-		error("Failed to create OpenGL context: " .. tostring(kernel32.getLastErrorMessage()))
-	end
-
-	if sharedCtx then
-		if not wgl.shareLists(sharedCtx.ctx, hglrc) then
-			wgl.deleteContext(hglrc)
-			error("Failed to share OpenGL lists: " .. tostring(kernel32.getLastErrorMessage()))
-		end
-	end
-
-	return setmetatable({ display = hdc, ctx = hglrc }, Win32Context)
+	return setmetatable({ display = hdc, ctx = createContext(hdc, sharedCtx) }, Win32Context)
 end
 
 function Win32Context:makeCurrent()
-	if wgl.makeCurrent(self.display --[[@as winapi.wgl.ffi.HDC]], self.ctx) == 0 then
+	if not wgl.makeCurrent(self.display --[[@as winapi.wgl.ffi.HDC]], self.ctx) then
 		error("Failed to make OpenGL context current: " .. tostring(kernel32.getLastErrorMessage()))
 	end
 end
@@ -141,9 +171,8 @@ function Win32Context:swapBuffers()
 end
 
 function Win32Context:setSwapInterval(interval)
-	if wgl.swapIntervalEXT then
-		wgl.swapIntervalEXT(interval)
-	end
+	local setInterval = loadExtensions(self.display).swapInterval
+	if setInterval then setInterval(interval) end
 end
 
 function Win32Context:destroy()
