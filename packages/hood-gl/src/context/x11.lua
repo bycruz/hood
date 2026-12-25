@@ -1,5 +1,17 @@
+local ffi = require("ffi")
+
 local glx = require("x11api.glx") ---@cast glx glx & hood-gl.GlxExtras
 local x11 = require("x11api")
+
+ffi.cdef [[void *hood_gl_dlopen(const char *path, int flags) __asm__("dlopen");]]
+
+---@class hood-gl.Libc
+---@field hood_gl_dlopen fun(path: string, flags: number): ffi.cdata*
+local libc = ffi.C --[[@as hood-gl.Libc]]
+
+-- RTLD_LAZY. LuaJIT unloads its libraries when it closes, and Mesa's driver would go with this one while
+-- its threads still run, which crashes a program as it exits. This reference is never given back.
+libc.hood_gl_dlopen("libGL.so.1", 0x1)
 
 --- @class X11Context
 --- @field display XDisplay
@@ -48,6 +60,8 @@ end
 ---@param sharedCtx X11Context?
 function X11Context.fromHeadless(sharedCtx)
 	local display = x11.openDisplay(nil)
+	if display == nil then error("hood-gl: there is no X display to make an OpenGL context on") end
+
 	return X11Context.new(display, sharedCtx)
 end
 

@@ -27,9 +27,10 @@ jobs:
         with:
           version: nightly
 
-      - name: Install Vulkan tools (Linux)
+      # Software drivers of both APIs. OpenGL also needs a display, which Xvfb stands in for.
+      - name: Install Vulkan and OpenGL (Linux)
         if: runner.os == 'Linux'
-        run: sudo apt-get install -y glslc mesa-vulkan-drivers
+        run: sudo apt-get update && sudo apt-get install -y glslc mesa-vulkan-drivers libgl1 libgl1-mesa-dri xvfb xauth
 
       - name: Cache Vulkan SDK (Windows)
         if: runner.os == 'Windows'
@@ -65,5 +66,10 @@ jobs:
           VULKAN: "1"
         run: lde -C ./examples/triangle sync
 
+      - name: Run tests (Linux)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a lde test
+
       - name: Run tests
+        if: runner.os != 'Linux'
         run: lde test
