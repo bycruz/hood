@@ -1,3 +1,4 @@
+local GLCommandEncoder = require("hood-gl.command_encoder")
 local GLTexture = require("hood-gl.texture")
 
 ---@class hood-gl.Swapchain
@@ -27,6 +28,10 @@ function GLSwapchain:getCurrentTexture()
 	end
 
 	return GLTexture.forContextViewport(self.ctx)
+end
+
+function GLSwapchain:createCommandEncoder()
+	return GLCommandEncoder.new()
 end
 
 ---@param self hood-gl.Swapchain
