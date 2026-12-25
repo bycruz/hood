@@ -13,9 +13,22 @@ jobs:
         include:
           - os: ubuntu-24.04
           - os: ubuntu-24.04-arm
-          # - os: windows-latest
+          - os: ubuntu-24.04-arm
+            android: true
+          - os: windows-latest
+          - os: windows-11-arm
+          - os: macos-15
+          - os: macos-15-intel
 
     runs-on: ${{ matrix.os }}
+
+    env:
+      GLSLANG_VERSION: "16.6.0"
+      # The Vulkan loader of Windows, and software drivers for it: Mesa's, which has OpenGL too but no build for
+      # ARM64, and there the SwiftShader which Electron brings along with a loader of its own.
+      VULKAN_RUNTIME_VERSION: "1.4.341.0"
+      MESA_VERSION: "26.3.3"
+      ELECTRON_VERSION: "45.8.2"
 
     steps:
       - uses: actions/checkout@v4
@@ -26,50 +39,103 @@ jobs:
         uses: lde-org/setup-lde@master
         with:
           version: nightly
+          platform: ${{ matrix.android && 'Android' || '' }}
+          toolchain: true
 
       # Software drivers of both APIs. OpenGL also needs a display, which Xvfb stands in for.
       - name: Install Vulkan and OpenGL (Linux)
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && !matrix.android
         run: sudo apt-get update && sudo apt-get install -y glslc mesa-vulkan-drivers libgl1 libgl1-mesa-dri xvfb xauth
 
-      - name: Cache Vulkan SDK (Windows)
-        if: runner.os == 'Windows'
-        id: cache-vulkan-sdk
-        uses: actions/cache@v4
-        with:
-          path: C:\VulkanSDK
-          key: vulkan-sdk-1.4.341.1-windows
-
-      - name: Install Vulkan SDK (Windows)
-        if: runner.os == 'Windows' && steps.cache-vulkan-sdk.outputs.cache-hit != 'true'
-        shell: pwsh
+      # MoltenVK comes with vkapi. Homebrew has no shader compiler built for Intel, glslang's release is for both.
+      - name: Install a shader compiler (macOS)
+        if: runner.os == 'macOS'
         run: |
-          Invoke-WebRequest https://sdk.lunarg.com/sdk/download/1.4.341.1/windows/vulkansdk-windows-X64-1.4.341.1.exe -OutFile vulkan-sdk.exe
-          Start-Process -Wait vulkan-sdk.exe -ArgumentList '/S'
+          mkdir -p "$RUNNER_TEMP/glslang"
+          curl -fsSL "https://github.com/KhronosGroup/glslang/releases/download/$GLSLANG_VERSION/glslang-$GLSLANG_VERSION-macos-universal-release.tar.gz" \
+            | tar -xz -C "$RUNNER_TEMP/glslang"
+          echo "$RUNNER_TEMP/glslang/bin" >> "$GITHUB_PATH"
 
-      - name: Add Vulkan SDK to PATH (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: echo "C:\VulkanSDK\1.4.341.1\Bin" >> $env:GITHUB_PATH
-
-      - name: Install Vulkan software renderer (Windows)
+      # The compiler is x64 and runs on ARM64 as well.
+      - name: Install a shader compiler (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          Invoke-WebRequest https://github.com/pal1000/mesa-dist-win/releases/download/26.0.4/mesa3d-26.0.4-release-mingw.7z -OutFile mesa.7z
-          7z e mesa.7z "x64/vulkan_lvp.dll" "x64/lvp_icd.x86_64.json" -o"$env:TEMP\mesa" -y
-          "$env:TEMP\mesa" >> $env:GITHUB_PATH
-          "VK_ICD_FILENAMES=$env:TEMP\mesa\lvp_icd.x86_64.json" >> $env:GITHUB_ENV
+          Invoke-WebRequest "https://github.com/KhronosGroup/glslang/releases/download/$env:GLSLANG_VERSION/glslang-$env:GLSLANG_VERSION-windows-x86_64-release.zip" -OutFile "$env:RUNNER_TEMP\glslang.zip"
+          Expand-Archive "$env:RUNNER_TEMP\glslang.zip" "$env:RUNNER_TEMP\glslang"
+          "$env:RUNNER_TEMP\glslang\bin" >> $env:GITHUB_PATH
+
+      # The libraries go beside lde.exe, where Windows looks first. The driver is named in the registry since the
+      # loader ignores VK_DRIVER_FILES in a program run by an administrator, as everything here is.
+      - name: Install Vulkan and OpenGL (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $lde = Split-Path (Get-Command lde).Source
+          $temp = $env:RUNNER_TEMP
+          if ($env:RUNNER_ARCH -eq 'ARM64') {
+            Invoke-WebRequest "https://github.com/electron/electron/releases/download/v$env:ELECTRON_VERSION/electron-v$env:ELECTRON_VERSION-win32-arm64.zip" -OutFile "$temp\electron.zip"
+            7z e "$temp\electron.zip" "-o$lde" vulkan-1.dll vk_swiftshader.dll vk_swiftshader_icd.json -y
+            $driver = "$lde\vk_swiftshader_icd.json"
+          } else {
+            Invoke-WebRequest "https://sdk.lunarg.com/sdk/download/$env:VULKAN_RUNTIME_VERSION/windows/VulkanRT-X64-$env:VULKAN_RUNTIME_VERSION-Components.zip" -OutFile "$temp\vulkan.zip"
+            7z e "$temp\vulkan.zip" "-o$lde" "*/x64/vulkan-1.dll" -y
+            Invoke-WebRequest "https://github.com/pal1000/mesa-dist-win/releases/download/$env:MESA_VERSION/mesa3d-$env:MESA_VERSION-release-msvc.7z" -OutFile "$temp\mesa.7z"
+            7z e "$temp\mesa.7z" "-o$lde" x64/vulkan_lvp.dll x64/lvp_icd.x86_64.json x64/opengl32.dll x64/libgallium_wgl.dll -y
+            $driver = "$lde\lvp_icd.x86_64.json"
+          }
+          # Not the driver of Mesa which goes through Direct3D: it stops before OpenGL 4.5.
+          "GALLIUM_DRIVER=llvmpipe" >> $env:GITHUB_ENV
+          New-Item HKLM:\SOFTWARE\Khronos\Vulkan\Drivers -Force | Out-Null
+          New-ItemProperty HKLM:\SOFTWARE\Khronos\Vulkan\Drivers -Name $driver -PropertyType DWord -Value 0 -Force
 
       - name: Build shaders
+        if: "!matrix.android"
         env:
           VULKAN: "1"
         run: lde -C ./examples/triangle sync
 
       - name: Run tests (Linux)
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && !matrix.android
         run: xvfb-run -a lde test
 
       - name: Run tests
         if: runner.os != 'Linux'
         run: lde test
+
+      # The container mounts the workspace, so lde has to be inside it.
+      - name: Fix workspace permissions (Android)
+        if: matrix.android
+        run: |
+          cp ~/.lde/lde ${{ github.workspace }}/lde
+          chmod -R a+rwX ${{ github.workspace }}
+
+      - name: Cache termux image (Android)
+        if: matrix.android
+        id: cache-android
+        uses: actions/cache@v4
+        with:
+          path: /tmp/termux-android.tar
+          key: termux-android-v1
+
+      # What the Linux jobs have: a shader compiler, software Vulkan and OpenGL, and Xvfb, which needs a newer
+      # OpenSSL than the image has.
+      - name: Run tests (Android)
+        if: matrix.android
+        run: |
+          if [[ "${{ steps.cache-android.outputs.cache-hit }}" != "true" ]]; then
+            docker run --privileged --platform linux/arm64 \
+              --name termux-build termux/termux-docker:aarch64 \
+              bash -c "apt update && apt install -y openssl shaderc x11-repo && apt install -y vulkan-loader mesa-vulkan-icd-swrast libx11 libxext libxi mesa xorg-server-xvfb && ln -sf libXext.so \$PREFIX/lib/libXext.so.6 && ln -sf libXi.so \$PREFIX/lib/libXi.so.6"
+            docker commit termux-build termux-android:latest
+            docker rm termux-build
+            docker save termux-android:latest -o /tmp/termux-android.tar
+          fi
+
+          docker load -i /tmp/termux-android.tar
+
+          docker run --rm --privileged --platform linux/arm64 \
+            -v ${{ github.workspace }}:/workspace \
+            -w /workspace \
+            termux-android:latest \
+            bash -c 'export PATH=/workspace:$PATH DISPLAY=:9; Xvfb :9 & sleep 3; lde test'

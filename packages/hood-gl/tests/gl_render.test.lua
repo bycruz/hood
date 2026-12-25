@@ -13,15 +13,14 @@
 local ffi = require("ffi")
 local test = require("lde-test")
 local core = require("hood-core")
-local gl = require("hood-gl")
 
 local contextOk, deviceOrErr = pcall(function()
-	local instance = gl.new({ backend = "opengl", flags = { "headless" } })
+	local instance = require("hood-gl").new({ backend = "opengl", flags = { "headless" } })
 	return instance:requestAdapter({}):requestDevice()
 end)
 
 if not contextOk then
-	test.skip("opengl rows: skipped, no headless GL context", function() end)
+	test.skip("opengl rows: no headless GL context: " .. tostring(deviceOrErr), function() end)
 	return
 end
 local device = deviceOrErr --[[@as hood.Device]]

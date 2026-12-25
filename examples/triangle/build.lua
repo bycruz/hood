@@ -1,13 +1,19 @@
+-- Shaderc's compiler and glslang's, by both of its names. A machine mostly has one of them.
+local COMPILERS = {
+	"glslc -fshader-stage=%s %s -o %s",
+	"glslangValidator -V -S %s %s -o %s",
+	"glslang -V -S %s %s -o %s",
+}
+
 ---@param stage "vert" | "frag"
 ---@param glslPath string
 ---@param outputPath string
 local function glslToSpirv(stage, glslPath, outputPath)
-	local command = string.format("glslc -fshader-stage=%s %s -o %s", stage, glslPath, outputPath)
-
-	local result = os.execute(command)
-	if result ~= 0 then
-		error("Failed to compile GLSL shader: " .. glslPath)
+	for _, command in ipairs(COMPILERS) do
+		if os.execute(string.format(command, stage, glslPath, outputPath)) == 0 then return end
 	end
+
+	error("Failed to compile " .. glslPath .. ": it takes glslc or glslang")
 end
 
 ---@param path string

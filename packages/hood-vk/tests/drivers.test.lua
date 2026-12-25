@@ -74,9 +74,8 @@ test.skipIf(jit.os ~= "Linux")("the variable is gone after the drivers are open,
 	test.equal(os.getenv("VK_LOADER_DRIVERS_SELECT"), nil)
 end)
 
-test.it("only pages nobody has written to are let go of, and only of a library that is loaded", function()
-	if jit.os ~= "Linux" then return end
-
+-- Android is told apart since `releaseCompilers` does nothing there.
+test.skipIf(jit.os ~= "Linux" or jit.android == true)("only pages nobody has written to are let go of, and only of a library that is loaded", function()
 	local ffi = require("ffi")
 	ffi.cdef [[
 		void *hood_test_mmap(void *at, size_t size, int prot, int flags, int file, long offset) __asm__("mmap");

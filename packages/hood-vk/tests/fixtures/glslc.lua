@@ -17,39 +17,63 @@ local function djb2(s)
 	return string.format("%07x", h)
 end
 
-local cacheDir = (os.getenv("TMPDIR") or "/tmp") .. "/hood-shader-cache"
-os.execute("mkdir -p " .. cacheDir)
+local isWindows = jit.os == "Windows"
+local cacheDir = (os.getenv("TMPDIR") or isWindows and os.getenv("TEMP") or "/tmp") .. "/hood-shader-cache"
+os.execute(isWindows and string.format('mkdir "%s" 2>nul', (cacheDir:gsub("/", "\\")))
+	or string.format('mkdir -p "%s"', cacheDir))
 
---- Compile GLSL source to SPIR-V via glslc, caching results by content hash.
+-- Shaderc's compiler and glslang's, by both of its names. A machine mostly has one of them.
+local COMPILERS = {
+	'glslc -fshader-stage=%s "%s" -o "%s" 2>&1',
+	'glslangValidator -V -S %s "%s" -o "%s" 2>&1',
+	'glslang -V -S %s "%s" -o "%s" 2>&1',
+}
+
+---@param path string
+---@return string?
+local function read(path)
+	local file = io.open(path, "rb")
+	if not file then return nil end
+	local content = file:read("*a")
+	file:close()
+	return content
+end
+
+--- Compile GLSL source to SPIR-V, caching results by content hash.
 ---@param source string GLSL source code
 ---@param stage "vert"|"frag"|"comp" shader stage
 ---@return string SPIR-V binary
 function M.compile(source, stage)
-	local glslcStage = assert(stageMap[stage], "Unknown shader stage: " .. tostring(stage))
+	assert(stageMap[stage], "Unknown shader stage: " .. tostring(stage))
 	local key = djb2(source .. "\0" .. stage)
 	local outPath = cacheDir .. "/" .. key .. ".spv"
 
-	local f = io.open(outPath, "rb")
-	if f then
-		local spv = f:read("*a")
-		f:close()
-		return spv
-	end
+	local cached = read(outPath)
+	if cached then return cached end
 
-	local srcPath = cacheDir .. "/" .. key .. "." .. stage
+	-- Test files run at the same time, so each compiles into files of its own and moves the result.
+	local own = string.format("%s/%s-%s", cacheDir, key, tostring({}):match("0x(%x+)"))
+	local srcPath, ownPath = own .. "." .. stage, own .. ".spv"
 	local sf = assert(io.open(srcPath, "w"), "cannot write to cache dir: " .. cacheDir)
 	sf:write(source)
 	sf:close()
 
-	local cmd = string.format('glslc -fshader-stage=%s "%s" -o "%s" 2>&1', glslcStage, srcPath, outPath)
-	local pipe = io.popen(cmd)
-	local output = pipe:read("*a")
-	pipe:close()
+	local output, spv = {}, nil
+	for index, command in ipairs(COMPILERS) do
+		local name = index == 1 and stageMap[stage] or stage
+		local pipe = io.popen(string.format(command, name, srcPath, ownPath))
+		output[index] = pipe:read("*a")
+		pipe:close()
+		spv = read(ownPath)
+		if spv then break end
+	end
 
-	f = io.open(outPath, "rb")
-	assert(f, "glslc compilation failed (is glslc installed?):\n" .. output)
-	local spv = f:read("*a")
-	f:close()
+	os.remove(srcPath)
+	if not spv then
+		error("no shader compiler worked (is glslc or glslang installed?):\n" .. table.concat(output, "\n"))
+	end
+	-- Renaming fails on Windows where another file was first, with the same shader.
+	if not os.rename(ownPath, outPath) then os.remove(ownPath) end
 	return spv
 end
 
